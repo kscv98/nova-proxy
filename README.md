@@ -11,6 +11,9 @@ npm start
 
 Then open http://localhost:8080. Set `PORT` to use a different port.
 
+To host it on a VPS (nginx + HTTPS + systemd), follow [deploy/DEPLOY.md](deploy/DEPLOY.md).
+Serverless hosts like Vercel can't run it, because they don't support WebSocket servers.
+
 ## How it works
 
 ```

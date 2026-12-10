@@ -1,0 +1,44 @@
+# systemd unit for Nova Proxy.
+# Install:  sudo cp deploy/nova-proxy.service /etc/systemd/system/
+#           sudo systemctl daemon-reload && sudo systemctl enable --now nova-proxy
+#
+# systemd is Linux's process supervisor: it starts the app at boot, restarts
+# it if it crashes, and collects its logs (view with: journalctl -u nova-proxy -f).
+
+[Unit]
+Description=Nova Proxy (Scramjet web proxy)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nova
+Group=nova
+WorkingDirectory=/opt/nova-proxy
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=3
+
+# Listen only on localhost: nginx is the only thing allowed to talk to us.
+# The outside world reaches the app through nginx (HTTPS), never directly.
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=8080
+
+# --- Sandboxing ---
+# This process relays traffic for strangers, so give it as little power as
+# possible. If it were ever compromised, these limit the damage.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadOnlyPaths=/opt/nova-proxy
+
+[Install]
+WantedBy=multi-user.target
