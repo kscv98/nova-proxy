@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<title>Nova Proxy</title>
+	<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+	<!-- Terms gate: shown until accepted. The proxy never initializes before this. -->
+	<div id="terms" class="terms-overlay" hidden>
+		<div class="terms-card" role="dialog" aria-modal="true" aria-labelledby="terms-title">
+			<h2 id="terms-title">Terms of Use</h2>
+			<div class="terms-body" tabindex="0">
+				<p><strong>Please read before using Nova Proxy.</strong></p>
+				<ol>
+					<li><strong>As-is service.</strong> Nova Proxy is provided "as is" and "as available", without warranties of any kind, express or implied, including availability, accuracy, security, or fitness for a particular purpose.</li>
+					<li><strong>Your responsibility.</strong> You are solely responsible for how you use this service and for any content you access, view, submit, or transmit through it. The operator of Nova Proxy is not responsible or liable for your use of the service or for any consequences arising from it.</li>
+					<li><strong>Lawful use only.</strong> You agree not to use this service for any illegal activity, to harass or harm others, to infringe intellectual property, to distribute malware, to gain unauthorized access to any system, or to violate the rules or acceptable-use policies of any network, school, or employer you are subject to.</li>
+					<li><strong>Third-party sites.</strong> Websites accessed through Nova Proxy are not controlled or endorsed by the operator. The operator is not responsible for their content, availability, or practices.</li>
+					<li><strong>No guarantee of privacy.</strong> Do not rely on this service for anonymity or security. Avoid entering passwords or sensitive personal information on sites accessed through the proxy.</li>
+					<li><strong>Limitation of liability.</strong> To the fullest extent permitted by law, the operator shall not be liable for any direct, indirect, incidental, or consequential damages resulting from your use of, or inability to use, the service.</li>
+					<li><strong>Changes and termination.</strong> These terms may change at any time. Access may be restricted or terminated at any time, for any reason, without notice.</li>
+				</ol>
+				<p>By clicking "I Agree", you confirm that you have read, understood, and accept these terms.</p>
+			</div>
+			<label class="terms-check">
+				<input type="checkbox" id="terms-checkbox" />
+				I have read and agree to the Terms of Use
+			</label>
+			<div class="terms-actions">
+				<button id="terms-decline" class="btn ghost">Decline</button>
+				<button id="terms-accept" class="btn primary" disabled>I Agree</button>
+			</div>
+		</div>
+	</div>
+
+	<div id="declined" class="declined" hidden>
+		<h2>Terms declined</h2>
+		<p>You need to accept the Terms of Use to use Nova Proxy.</p>
+		<button id="terms-review" class="btn primary">Review terms</button>
+	</div>
+
+	<header class="bar" id="bar" hidden>
+		<button class="logo" id="home-btn" title="Home">✦ Nova</button>
+		<button class="icon" id="back-btn" title="Back">←</button>
+		<button class="icon" id="fwd-btn" title="Forward">→</button>
+		<button class="icon" id="reload-btn" title="Reload">⟳</button>
+		<form id="bar-form" class="bar-form">
+			<input id="bar-input" type="text" placeholder="Search or enter a URL" autocomplete="off" spellcheck="false" />
+		</form>
+	</header>
+
+	<main id="home" class="home" hidden>
+		<h1 class="title">✦ Nova</h1>
+		<form id="home-form" class="home-form">
+			<input id="home-input" type="text" placeholder="Search the web or enter a URL" autocomplete="off" spellcheck="false" autofocus />
+		</form>
+		<p id="status" class="status"></p>
+		<footer class="foot"><a href="#" id="terms-link">Terms of Use</a></footer>
+	</main>
+
+	<iframe id="proxy-frame" class="frame" hidden></iframe>
+
+	<!-- Order matters: the controller API reads globalThis.$scramjet on load. -->
+	<script src="/scramjet/scramjet.js" defer></script>
+	<script src="/controller/controller.api.js" defer></script>
+	<script src="/epoxy/index.js" defer></script>
+	<script src="/app.js" defer></script>
+</body>
+</html>
