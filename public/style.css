@@ -67,6 +67,16 @@ html, body {
 	gap: 0.5rem; text-align: center; padding: 1rem;
 }
 
+/* ---------- access code ---------- */
+.access-form { display: flex; gap: 0.5rem; width: min(400px, 100%); }
+.access-form input {
+	flex: 1; min-width: 0;
+	font: inherit; color: var(--text); background: var(--bg);
+	border: 1px solid var(--border); border-radius: 8px;
+	padding: 0.6rem 0.9rem; outline: none;
+}
+.access-form input:focus { border-color: var(--accent); }
+
 /* ---------- top bar ---------- */
 .bar {
 	position: fixed; top: 0; left: 0; right: 0; height: 48px; z-index: 10;

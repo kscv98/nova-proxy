@@ -157,6 +157,17 @@ sudo -u nova npm ci --omit=dev
 `npm ci` installs the exact versions in `package-lock.json`, so the server
 runs what you tested.
 
+Now set the access codes. Create the settings file, fill in `ACCESS_CODES` and
+`SESSION_SECRET` (the file explains both), and make it readable only by `nova`:
+
+```bash
+sudo -u nova cp .env.example .env
+sudo chmod 600 .env
+sudo nano .env
+```
+
+After changing `.env` later, run `sudo systemctl restart nova-proxy`.
+
 ## 7. Start the app with systemd
 
 ```bash

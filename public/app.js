@@ -2,6 +2,7 @@
 //
 // Boot order:
 //   1. Terms gate. Nothing proxy-related runs until the user accepts.
+//   1b. Access code, unless a valid session cookie already exists.
 //   2. Register the service worker (sw.js) and wait until it's active.
 //   3. Create a Scramjet Controller, wired to:
 //        - the service worker (which intercepts /~/sj/... requests), and
@@ -11,7 +12,7 @@
 "use strict";
 
 // Bump this whenever the terms text changes: everyone gets re-prompted.
-const TERMS_VERSION = "2026-12-09";
+const TERMS_VERSION = "2026-12-14";
 const TERMS_KEY = "nova:termsAccepted";
 
 const SEARCH_URL = "https://duckduckgo.com/?q=%s";
@@ -57,6 +58,39 @@ $("terms-review").addEventListener("click", showTerms);
 $("terms-link").addEventListener("click", (e) => {
 	e.preventDefault();
 	showTerms();
+});
+
+// ---------------------------------------------------------------------------
+// 1b. Access code
+// ---------------------------------------------------------------------------
+// This screen is only the polite front door. The real check happens on the
+// server, which refuses the Wisp WebSocket without a valid session cookie.
+async function isSignedIn() {
+	const res = await fetch("/api/session");
+	return (await res.json()).signedIn;
+}
+
+$("access-form").addEventListener("submit", async (e) => {
+	e.preventDefault();
+	const error = $("access-error");
+	error.textContent = "";
+	try {
+		const res = await fetch("/api/session", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ code: $("access-code").value }),
+		});
+		if (res.ok) {
+			$("access-code").value = "";
+			$("access").hidden = true;
+			return startApp();
+		}
+		error.textContent = res.status === 429
+			? "Too many wrong codes. Try again in 15 minutes."
+			: "That code isn't right.";
+	} catch {
+		error.textContent = "Can't reach the server.";
+	}
 });
 
 // ---------------------------------------------------------------------------
@@ -157,6 +191,11 @@ $("reload-btn").addEventListener("click", () => frame?.reload());
 // Boot
 // ---------------------------------------------------------------------------
 async function startApp() {
+	if (!(await isSignedIn().catch(() => false))) {
+		$("access").hidden = false;
+		$("access-code").focus();
+		return;
+	}
 	$("bar").hidden = false;
 	$("home").hidden = false;
 	$("home-input").focus();

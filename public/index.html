@@ -18,7 +18,7 @@
 					<li><strong>Your responsibility.</strong> You are solely responsible for how you use this service and for any content you access, view, submit, or transmit through it. The operator of Nova Proxy is not responsible or liable for your use of the service or for any consequences arising from it.</li>
 					<li><strong>Lawful use only.</strong> You agree not to use this service for any illegal activity, to harass or harm others, to infringe intellectual property, to distribute malware, to gain unauthorized access to any system, or to violate the rules or acceptable-use policies of any network, school, or employer you are subject to.</li>
 					<li><strong>Third-party sites.</strong> Websites accessed through Nova Proxy are not controlled or endorsed by the operator. The operator is not responsible for their content, availability, or practices.</li>
-					<li><strong>No guarantee of privacy.</strong> Do not rely on this service for anonymity or security. Avoid entering passwords or sensitive personal information on sites accessed through the proxy.</li>
+					<li><strong>No guarantee of privacy.</strong> Do not rely on this service for anonymity or security. Avoid entering passwords or sensitive personal information on sites accessed through the proxy. To prevent abuse, the operator logs which access code (or IP address) connects, for how long, and how much data is used, as well as the IP address of failed sign-ins.</li>
 					<li><strong>Limitation of liability.</strong> To the fullest extent permitted by law, the operator shall not be liable for any direct, indirect, incidental, or consequential damages resulting from your use of, or inability to use, the service.</li>
 					<li><strong>Changes and termination.</strong> These terms may change at any time. Access may be restricted or terminated at any time, for any reason, without notice.</li>
 				</ol>
@@ -39,6 +39,17 @@
 		<h2>Terms declined</h2>
 		<p>You need to accept the Terms of Use to use Nova Proxy.</p>
 		<button id="terms-review" class="btn primary">Review terms</button>
+	</div>
+
+	<!-- Access code: shown after the terms unless already signed in. -->
+	<div id="access" class="declined" hidden>
+		<h2>Enter your access code</h2>
+		<p>Nova Proxy is invite-only. Ask the owner for a code.</p>
+		<form id="access-form" class="access-form">
+			<input id="access-code" type="password" aria-label="Access code" autocomplete="current-password" required />
+			<button class="btn primary">Unlock</button>
+		</form>
+		<p id="access-error" class="status" role="alert"></p>
 	</div>
 
 	<header class="bar" id="bar" hidden>
