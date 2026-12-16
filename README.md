@@ -14,6 +14,7 @@ printed. Set `PORT` to use a different port.
 
 For permanent codes, copy `.env.example` to `.env` and fill in `ACCESS_CODES`.
 Run the security tests with `npm test`.
+If sites won't load, `npm run check` shows where the problem is.
 
 To host it on a VPS (nginx + HTTPS + systemd), follow [deploy/DEPLOY.md](deploy/DEPLOY.md).
 Serverless hosts like Vercel can't run it, because they don't support WebSocket servers.
@@ -67,7 +68,8 @@ The log records which code connected, for how long and how much data, not which 
 | --- | --- |
 | `server.js` | Fastify static server + Wisp endpoint, with LAN/loopback blocked |
 | `security.js` | Access codes, sessions, limits, response headers |
-| `test/` | Security tests |
+| `test/` | Security and reconnect tests |
+| `tools/check.mjs` | Self-check for when sites won't load |
 | `public/index.html` | UI shell, terms gate and access code screen |
 | `public/app.js` | Terms logic, SW registration, controller, navigation |
 | `public/reconnect.js` | Reopens the Wisp connection when it drops |
