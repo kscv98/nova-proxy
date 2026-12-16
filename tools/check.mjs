@@ -1,13 +1,15 @@
 // Nova Proxy - self-check. Run with: npm run check
 //
-// Starts a private copy of Nova on port 8123 and sends one request through it,
-// to show whether a problem is in Nova, this computer or the tunnel. Prints no
-// access codes, and only this computer can reach the copy.
+// Starts a private copy of Nova on port 8123 and sends requests through it, first
+// directly and then with a real Chrome, to show whether a problem is in Nova,
+// this computer or the tunnel. Prints no access codes, and only this computer
+// can reach the copy.
 
 import { createRequire } from "node:module";
 import { spawn, execSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import os from "node:os"; import net from "node:net"; import dns from "node:dns/promises";
+import { browserCheck } from "./browser-check.mjs";
 const require = createRequire(process.cwd() + "/node_modules/@mercuryworkshop/wisp-js/package.json");
 const WS = require("ws"), say = (...a) => console.log(...a);
 const sh = (c) => { try { return execSync(c, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || "(none)"; } catch { return "(none)"; } };
@@ -47,4 +49,6 @@ const run = async (label, extra) => {
   await new Promise((ok) => setTimeout(ok, 300)); say("log:", log.replaceAll(code, "***").trim()); if (dead) say(dead); nova.kill(); await new Promise((ok) => setTimeout(ok, 500));
 };
 await run("normal", {}); await run("no native ws helper", { WS_NO_BUFFER_UTIL: "1" });
+say("--- real browser (about 45 seconds)");
+try { await browserCheck({ base, port: "8123", code }); } catch (e) { say("browser check FAILED:", e.message); }
 process.exit(0);
