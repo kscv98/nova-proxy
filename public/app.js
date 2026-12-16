@@ -122,7 +122,7 @@ async function initProxy() {
 
 	controller = new Controller({
 		serviceworker: await getServiceWorker(),
-		transport: new Epoxy({ wisp: wispUrl() }),
+		transport: new ReconnectingTransport(() => new Epoxy({ wisp: wispUrl() })),
 	});
 	await controller.wait();
 

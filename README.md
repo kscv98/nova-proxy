@@ -70,6 +70,7 @@ The log records which code connected, for how long and how much data, not which 
 | `test/` | Security tests |
 | `public/index.html` | UI shell, terms gate and access code screen |
 | `public/app.js` | Terms logic, SW registration, controller, navigation |
+| `public/reconnect.js` | Reopens the Wisp connection when it drops |
 | `public/sw.js` | Service worker that routes proxy requests |
 | `public/style.css` | Styles |
 
