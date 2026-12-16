@@ -84,5 +84,6 @@ Visitors must accept the terms before the proxy starts. Acceptance is stored in
 
 ## License
 
-AGPL-3.0, inherited from Scramjet. If you host this publicly, you must offer
-your source code to users.
+[AGPL-3.0](LICENSE), inherited from Scramjet. If you host this publicly, you must offer
+your source code to users. The home page links to this repo; if you change the code,
+point that link in `public/index.html` at your own version.
