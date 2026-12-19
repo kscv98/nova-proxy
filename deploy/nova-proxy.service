@@ -26,7 +26,11 @@ Environment=HOST=127.0.0.1
 Environment=PORT=8080
 # nginx passes the visitor's address in this header (see nginx-nova-proxy.conf).
 Environment=REAL_IP_HEADER=x-real-ip
-# Access codes and limits live in /opt/nova-proxy/.env, which the app reads itself.
+# Keys made on the admin page and the connection history (/var/lib/nova-proxy).
+StateDirectory=nova-proxy
+StateDirectoryMode=0700
+Environment=DATA_DIR=/var/lib/nova-proxy
+# Access codes, the admin key and limits live in /opt/nova-proxy/.env, which the app reads itself.
 
 # --- Sandboxing ---
 # This process relays traffic for strangers, so give it as little power as

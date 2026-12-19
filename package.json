@@ -6,7 +6,8 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "test": "node --test",
-    "check": "node tools/check.mjs"
+    "check": "node tools/check.mjs",
+    "bot": "node bot/bot.js"
   },
   "keywords": [],
   "author": "",
@@ -18,7 +19,9 @@
     "@mercuryworkshop/scramjet": "^2.1.0",
     "@mercuryworkshop/scramjet-controller": "^0.1.0",
     "@mercuryworkshop/wisp-js": "^0.5.4",
-    "fastify": "^5.12.8"
+    "discord.js": "^14.28.1",
+    "fastify": "^5.12.8",
+    "ws": "^8.23.2"
   },
   "engines": {
     "node": ">=22"

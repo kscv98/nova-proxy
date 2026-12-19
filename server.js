@@ -13,17 +13,20 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
 import fastifyStatic from "@fastify/static";
+import { WebSocketServer } from "ws";
 import { server as wisp, logging } from "@mercuryworkshop/wisp-js/server";
 import { scramjetPath } from "@mercuryworkshop/scramjet/path";
 import { controllerPath } from "@mercuryworkshop/scramjet-controller/path";
-import { createGuard, loadSettings, parseBlockedSites, SECURITY_HEADERS } from "./security.js";
+import { createGuard, loadSettings, parseBlockedSites, ADMIN_PAGE_POLICY, SECURITY_HEADERS } from "./security.js";
+import { createStore } from "./store.js";
 
 // Optional settings file, see .env.example. Real environment variables win.
 const envFile = fileURLToPath(new URL("./.env", import.meta.url));
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 
 const settings = loadSettings();
-const guard = createGuard(settings);
+const store = createStore(process.env.DATA_DIR || fileURLToPath(new URL("./data/", import.meta.url)));
+const guard = createGuard(settings, { store });
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || "0.0.0.0";
@@ -56,9 +59,25 @@ Object.assign(wisp.options, {
 	stream_limit_per_host: 50,
 });
 
+// wisp.routeRequest() would do this for us, but it keeps the WebSocket to itself
+// and we need it to measure ping.
+const sockets = new WebSocketServer({ noServer: true });
+function openTunnel(user, req, socket, head) {
+	sockets.handleUpgrade(req, socket, head, async (ws) => {
+		const tunnel = new wisp.ServerConnection(ws, req.url, { wisp_version: req.headers["sec-websocket-protocol"] ? 2 : 1 });
+		try {
+			await tunnel.setup();
+			guard.watchPing(user, ws, socket);
+			await tunnel.run();
+		} catch {
+			ws.close(); // the browser left or sent nonsense while connecting
+		}
+	});
+}
+
 // --- HTTP server -----------------------------------------------------------
 const fastify = Fastify({
-	bodyLimit: 1024, // the only thing anyone POSTs is an access code
+	bodyLimit: 1024, // people only POST access codes and names
 	serverFactory: (handler) =>
 		createServer()
 			.on("request", handler)
@@ -70,12 +89,14 @@ const fastify = Fastify({
 					return;
 				}
 				guard.track(user, socket);
-				wisp.routeRequest(req, socket, head);
+				openTunnel(user, req, socket, head);
 			}),
 });
 
 fastify.addHook("onSend", async (req, reply) => {
-	reply.headers(SECURITY_HEADERS);
+	for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+		if (!reply.hasHeader(name)) reply.header(name, value);
+	}
 });
 
 // --- Access codes ------------------------------------------------------------
@@ -85,7 +106,7 @@ fastify.get("/api/session", async (req, reply) => {
 });
 
 fastify.post("/api/session", async (req, reply) => {
-	const { status, name } = guard.signIn(req.raw, req.body?.code);
+	const { status, name, adminToken } = guard.signIn(req.raw, req.body?.code);
 	reply.code(status).header("Cache-Control", "no-store");
 	if (name) {
 		// nginx and tunnels talk plain HTTP to us, so ask the browser's Origin
@@ -93,10 +114,35 @@ fastify.post("/api/session", async (req, reply) => {
 		const secure = (req.headers.origin ?? "").startsWith("https://");
 		reply.header("Set-Cookie", guard.sessionCookie(name, secure));
 	}
-	return { signedIn: Boolean(name) };
+	return { signedIn: Boolean(name), adminToken };
 });
 
-fastify.register(fastifyStatic, { root: publicPath, decorateReply: true });
+// --- Admin -------------------------------------------------------------------
+fastify.register(async (admin) => {
+	admin.addHook("onRequest", async (req, reply) => {
+		reply.header("Cache-Control", "no-store");
+		if (!guard.isAdmin(req.raw)) return reply.code(401).send({ error: "Sign in again." });
+	});
+	admin.get("/", async () => guard.overview());
+	admin.delete("/session", async (req) => ({ signedOut: guard.endAdmin(req.raw) }));
+	admin.post("/keys", async (req, reply) => {
+		const { status, key } = guard.addKey(req.body?.name);
+		reply.code(status);
+		return { key };
+	});
+	admin.delete("/keys/:name", async (req, reply) => {
+		reply.code(guard.removeKey(req.params.name).status);
+		return {};
+	});
+}, { prefix: "/api/admin" });
+
+// Nothing may frame the admin page, not even our own pages: proxied sites run on
+// this origin. It also may not run or load anything from elsewhere. This goes by
+// the file being served, so a differently spelled URL can't dodge it.
+const setHeaders = (reply, path) => {
+	if (path.endsWith("admin.html")) reply.header("Content-Security-Policy", ADMIN_PAGE_POLICY);
+};
+fastify.register(fastifyStatic, { root: publicPath, decorateReply: true, setHeaders });
 fastify.register(fastifyStatic, { root: scramjetPath, prefix: "/scramjet/", decorateReply: false });
 fastify.register(fastifyStatic, { root: controllerPath, prefix: "/controller/", decorateReply: false });
 fastify.register(fastifyStatic, { root: epoxyPath, prefix: "/epoxy/", decorateReply: false });
@@ -104,10 +150,12 @@ fastify.register(fastifyStatic, { root: epoxyPath, prefix: "/epoxy/", decorateRe
 fastify.setNotFoundHandler((req, reply) => reply.code(404).type("text/plain").send("Not found"));
 
 const shutdown = () => fastify.close().then(() => process.exit(0));
+process.on("exit", () => { try { store.flush(); } catch {} });
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
 await fastify.listen({ port: PORT, host: HOST });
 console.log(`Nova Proxy running at http://localhost:${PORT}`);
 if (settings.openAccess) console.warn("WARNING: OPEN_ACCESS is on. Anyone who finds this address can browse through your IP.");
+if (settings.adminKey) console.log(`Admin page: http://localhost:${PORT}/admin.html`);
 if (settings.temporaryCode) console.log(`No ACCESS_CODES set. Temporary access code: ${settings.temporaryCode}`);

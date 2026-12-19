@@ -12,7 +12,8 @@ npm start
 Then open http://localhost:8080 and enter the temporary access code the server
 printed. Set `PORT` to use a different port.
 
-For permanent codes, copy `.env.example` to `.env` and fill in `ACCESS_CODES`.
+To manage keys on a web page, copy `.env.example` to `.env`, fill in `ADMIN_KEY`
+and sign in with it (see [Admin page](#admin-page)). Or list fixed codes in `ACCESS_CODES`.
 Run the security tests with `npm test`.
 If sites won't load, `npm run check` shows where the problem is.
 
@@ -39,6 +40,23 @@ Serverless hosts like Vercel can't run it, because they don't support WebSocket 
 - **Epoxy** speaks TLS *inside the browser* and tunnels the encrypted bytes over
   **Wisp** (TCP-over-WebSocket). The server relays bytes; it can't read HTTPS content.
 
+## Admin page
+
+Enter your `ADMIN_KEY` where you'd enter an access code, or open `/admin.html`.
+You can make and remove keys, see who is connected and their ping, and read the
+recent history. The admin key can't browse: make yourself a normal key for that.
+
+- A new key is shown once. Only its hash is saved, so write it down.
+- Removing a key disconnects that person at once. This also works for codes in `ACCESS_CODES`.
+- The history holds the last 1000 events. Ping covers the last 30 minutes and resets on restart.
+- Keys and history are saved in `data/`, or in `DATA_DIR` if you set it. Git ignores that folder.
+
+## Discord status bot
+
+`npm run bot` starts a bot that checks Nova every minute and shows whether it's
+online, for how long, and its uptime over 24 hours, 7 days and 30 days. Setup:
+[bot/README.md](bot/README.md).
+
 ## Security
 
 `server.js` limits **where** the tunnel can go; `security.js` limits **who** can
@@ -55,12 +73,16 @@ use it and **how much**.
 | No LAN, no localhost, ports 80/443 only | Reaching your router or other devices, sending spam email |
 | Response headers | Clickjacking; proxied sites asking for camera, mic or location |
 
-To cut someone off, remove their code from `.env` and restart the server.
+The admin session lasts 8 hours and lives only in the admin page's memory, never in
+a cookie, because proxied sites run on Nova's origin and could use a cookie.
+
+To cut someone off, remove their key on the admin page.
 
 **What it can't do:** people with a code still browse from your IP address, and
 the filter only knows sites Cloudflare has listed. Only give codes to people you trust.
 
-The log records which code connected, for how long and how much data, not which sites.
+The log and history record which key connected, for how long, how much data and the
+ping, not which sites. Wrong codes are recorded with the IP address.
 
 ## Layout
 
@@ -68,10 +90,13 @@ The log records which code connected, for how long and how much data, not which 
 | --- | --- |
 | `server.js` | Fastify static server + Wisp endpoint, with LAN/loopback blocked |
 | `security.js` | Access codes, sessions, limits, response headers |
+| `store.js` | Saves keys and history to `data/` |
+| `bot/` | Discord status bot |
 | `test/` | Security and reconnect tests |
 | `tools/check.mjs` | Self-check for when sites won't load |
 | `public/index.html` | UI shell, terms gate and access code screen |
 | `public/app.js` | Terms logic, SW registration, controller, navigation |
+| `public/admin.html`, `public/admin.js` | Admin page |
 | `public/reconnect.js` | Reopens the Wisp connection when it drops |
 | `public/sw.js` | Service worker that routes proxy requests |
 | `public/style.css` | Styles |

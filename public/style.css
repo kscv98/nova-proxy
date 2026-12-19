@@ -127,3 +127,30 @@ html, body {
 	width: 100%; height: calc(100% - 48px);
 	border: none; background: #fff;
 }
+
+/* ---------- admin page ---------- */
+.admin { max-width: 960px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+.admin-head { display: flex; align-items: center; gap: 0.5rem; }
+.admin-head h1 { flex: 1; margin: 0; font-size: 1.5rem; }
+.admin a.btn { text-decoration: none; }
+.admin h2 { font-size: 1.1rem; margin: 1.5rem 0 0.75rem; }
+.admin .muted { color: var(--muted); font-size: 0.85rem; }
+.admin .online { color: #4ade80; }
+.admin .warn td { color: #fbbf24; }
+.btn.danger { background: transparent; color: #ff8a8a; border-color: #ff8a8a55; padding: 0.35rem 0.75rem; }
+.new-key {
+	margin-top: 0.75rem; padding: 0.75rem 1rem;
+	display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem;
+	background: var(--bg); border: 1px solid var(--accent); border-radius: 10px;
+}
+.new-key p { width: 100%; margin: 0; }
+.new-key code { font-size: 1.1rem; user-select: all; overflow-wrap: anywhere; }
+.table-scroll { overflow-x: auto; margin-top: 0.75rem; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+.admin table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+.admin th, .admin td { text-align: left; padding: 0.6rem 0.9rem; white-space: nowrap; }
+.admin th { color: var(--muted); font-weight: 500; font-size: 0.85rem; }
+.admin tbody tr { border-top: 1px solid var(--border); }
+.spark { display: block; width: 160px; height: 32px; }
+.spark-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.spark-base { stroke: var(--border); stroke-width: 1; }
+.spark-dot { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }

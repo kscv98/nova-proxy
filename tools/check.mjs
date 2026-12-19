@@ -8,6 +8,7 @@
 import { createRequire } from "node:module";
 import { spawn, execSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs"; import { join } from "node:path";
 import os from "node:os"; import net from "node:net"; import dns from "node:dns/promises";
 import { browserCheck } from "./browser-check.mjs";
 const require = createRequire(process.cwd() + "/node_modules/@mercuryworkshop/wisp-js/package.json");
@@ -26,6 +27,8 @@ for (const h of ["localhost", "127.0.0.1"]) await test(`Nova at ${h}:8080`, asyn
 const r = new dns.Resolver(); r.setServers(["1.1.1.3"]);
 await test("DNS 1.1.1.3", async () => (await r.resolve4("example.com"))[0]);
 for (const p of [80, 443]) await test(`reach example.com:${p}`, () => new Promise((ok, no) => { const s = net.connect(p, "example.com", () => { s.destroy(); ok("ok"); }); s.on("error", no); }));
+// The copy must not touch your real keys or history.
+process.env.DATA_DIR = mkdtempSync(join(os.tmpdir(), "nova-check-data-")); process.env.ADMIN_KEY = "";
 const code = randomBytes(12).toString("hex"), base = "http://127.0.0.1:8123";
 const run = async (label, extra) => {
   say(`--- test copy (${label})`);
@@ -51,4 +54,5 @@ const run = async (label, extra) => {
 await run("normal", {}); await run("no native ws helper", { WS_NO_BUFFER_UTIL: "1" });
 say("--- real browser (about 45 seconds)");
 try { await browserCheck({ base, port: "8123", code }); } catch (e) { say("browser check FAILED:", e.message); }
+rmSync(process.env.DATA_DIR, { recursive: true, force: true });
 process.exit(0);

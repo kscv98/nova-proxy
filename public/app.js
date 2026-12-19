@@ -12,7 +12,7 @@
 "use strict";
 
 // Bump this whenever the terms text changes: everyone gets re-prompted.
-const TERMS_VERSION = "2026-12-14";
+const TERMS_VERSION = "2026-12-16";
 const TERMS_KEY = "nova:termsAccepted";
 
 const SEARCH_URL = "https://duckduckgo.com/?q=%s";
@@ -80,6 +80,13 @@ $("access-form").addEventListener("submit", async (e) => {
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ code: $("access-code").value }),
 		});
+		const { adminToken } = await res.json();
+		if (adminToken) {
+			// Hand the admin session to the admin page, which deletes this copy as
+			// it loads. No proxied site has run in this tab yet, so none can read it.
+			sessionStorage.setItem("nova:admin", adminToken);
+			return location.assign("/admin.html");
+		}
 		if (res.ok) {
 			$("access-code").value = "";
 			$("access").hidden = true;

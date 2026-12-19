@@ -1,0 +1,134 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createGuard, loadSettings } from "../security.js";
+import { createStore } from "../store.js";
+
+const ADMIN_KEY = "a-long-admin-key-for-tests";
+const ENV = { ADMIN_KEY, ACCESS_CODES: "alice:alice-code-123", SESSION_SECRET: "s" };
+const make = (store = createStore(), deps = {}, env = {}) => createGuard(loadSettings({ ...ENV, ...env }), { log: () => {}, store, ...deps });
+const request = (headers = {}) => ({ url: "/wisp/", headers: { origin: "https://nova.test", host: "nova.test", ...headers }, socket: { remoteAddress: "203.0.113.5" } });
+const bearer = (token) => request({ authorization: `Bearer ${token}` });
+const withCookie = (guard, name) => request({ cookie: guard.sessionCookie(name, true).split(";")[0] });
+const fakeSocket = () => Object.assign(new EventEmitter(), { bytesRead: 0, bytesWritten: 0, destroy() { this.destroyed = true; this.emit("close"); } });
+const tempDir = (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "nova-test-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	return dir;
+};
+
+test("only the admin key opens the admin page", () => {
+	const guard = make();
+	const { adminToken, name } = guard.signIn(request(), ADMIN_KEY);
+	assert.equal(name, undefined);
+	assert.ok(guard.isAdmin(bearer(adminToken)));
+	assert.equal(guard.signIn(request(), "alice-code-123").adminToken, undefined);
+	for (const req of [request(), bearer(""), bearer("undefined"), bearer(ADMIN_KEY), withCookie(guard, "alice")]) assert.ok(!guard.isAdmin(req));
+	guard.endAdmin(bearer(adminToken));
+	assert.ok(!guard.isAdmin(bearer(adminToken)));
+});
+
+test("admin sessions expire, and no ADMIN_KEY means no admin", () => {
+	let time = 1_000_000;
+	const guard = make(createStore(), { now: () => time });
+	const { adminToken } = guard.signIn(request(), ADMIN_KEY);
+	time += 8 * 60 * 60 * 1000;
+	assert.ok(!guard.isAdmin(bearer(adminToken)));
+	const off = make(createStore(), {}, { ADMIN_KEY: "" });
+	assert.equal(off.signIn(request(), "").status, 401);
+});
+
+test("weak or reused admin keys stop the server", () => {
+	assert.throws(() => loadSettings({ ADMIN_KEY: "short" }));
+	assert.throws(() => loadSettings({ ADMIN_KEY, ACCESS_CODES: `alice:${ADMIN_KEY}` }));
+});
+
+test("wrong admin guesses count towards the lockout", () => {
+	const guard = make();
+	for (let i = 0; i < 5; i++) guard.signIn(request(), "not-the-admin-key");
+	assert.equal(guard.signIn(request(), ADMIN_KEY).status, 429);
+});
+
+test("an added key works, also after a restart, and is never saved as text", (t) => {
+	const dir = tempDir(t);
+	const guard = make(createStore(dir));
+	const { status, key } = guard.addKey("carol");
+	assert.equal(status, 201);
+	assert.equal(guard.signIn(request(), key).name, "carol");
+	assert.equal(make(createStore(dir)).signIn(request(), key).name, "carol");
+	for (const file of readdirSync(dir)) assert.ok(!readFileSync(join(dir, file), "utf8").includes(key));
+});
+
+test("bad and taken names are refused", () => {
+	const guard = make();
+	for (const name of ["", "a b", "a.b", "<b>", "x".repeat(33), null, ["a"]]) assert.equal(guard.addKey(name).status, 400);
+	assert.equal(guard.addKey("alice").status, 409);
+});
+
+test("removing a key disconnects that person, and nobody else, for good", (t) => {
+	const dir = tempDir(t);
+	const guard = make(createStore(dir));
+	const { key } = guard.addKey("carol");
+	const [alice, carol] = [fakeSocket(), fakeSocket()];
+	guard.track("alice", alice);
+	guard.track("carol", carol);
+	const cookie = withCookie(guard, "carol");
+
+	assert.equal(guard.removeKey("carol").status, 200);
+	assert.ok(carol.destroyed && !alice.destroyed);
+	assert.equal(guard.checkUpgrade(cookie).status, 401);
+	assert.equal(guard.signIn(request(), key).status, 401);
+	assert.equal(make(createStore(dir)).signIn(request(), key).status, 401);
+
+	// A new key with the same name doesn't revive the old cookie.
+	guard.addKey("carol");
+	assert.equal(guard.checkUpgrade(cookie).status, 401);
+	alice.destroy();
+});
+
+test("a code from .env stays removed after a restart, until it's changed", (t) => {
+	const dir = tempDir(t);
+	make(createStore(dir)).removeKey("alice");
+	assert.equal(make(createStore(dir)).signIn(request(), "alice-code-123").status, 401);
+	assert.equal(make(createStore(dir), {}, { ACCESS_CODES: "alice:alice-new-code" }).signIn(request(), "alice-new-code").name, "alice");
+});
+
+test("a damaged keys file stops the server, a damaged history doesn't", (t) => {
+	const dir = tempDir(t);
+	t.mock.method(console, "warn", () => {});
+	writeFileSync(join(dir, "history.json"), "{oops");
+	assert.deepEqual(createStore(dir).history, []);
+	writeFileSync(join(dir, "keys.json"), "{oops");
+	assert.throws(() => createStore(dir));
+});
+
+test("ping is measured, and unanswered pings are kept as missed", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const guard = make();
+	const socket = fakeSocket();
+	const ws = Object.assign(new EventEmitter(), { readyState: 1, OPEN: 1, sent: [], ping(id) { this.sent.push(id); } });
+	guard.track("alice", socket);
+	guard.watchPing("alice", ws, socket);
+	ws.emit("pong", Buffer.from("")); // wisp-js's own ping
+	ws.emit("pong", Buffer.from(ws.sent[0]));
+	ws.emit("pong", Buffer.from(ws.sent[0])); // a repeat doesn't count
+	t.mock.timers.tick(15_000); // second ping, never answered
+	t.mock.timers.tick(15_000);
+	const pings = guard.overview().people[0].pings;
+	assert.equal(pings.length, 2);
+	assert.equal(typeof pings[0].ms, "number");
+	assert.equal(pings[1].ms, null);
+	ws.emit("close");
+	socket.destroy();
+	assert.equal(typeof guard.overview().history[0].ping, "number");
+});
+
+test("the overview never contains keys or hashes", () => {
+	const guard = make();
+	const { key } = guard.addKey("carol");
+	const text = JSON.stringify(guard.overview());
+	for (const secret of [key, "alice-code-123", ADMIN_KEY, "hash"]) assert.ok(!text.includes(secret));
+});

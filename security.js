@@ -8,10 +8,15 @@
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
+import { createStore } from "./store.js";
 
 const COOKIE = "nova_session";
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
 const MIN_CODE_LENGTH = 10;
+const MIN_ADMIN_KEY_LENGTH = 16;
+const ADMIN_SESSION_MS = 8 * 60 * 60 * 1000;
+const PING_EVERY_MS = 15 * 1000;
+const PINGS_KEPT = 120; // per person: 30 minutes
 
 // ---------------------------------------------------------------------------
 // Settings (environment variables, see .env.example)
@@ -43,10 +48,15 @@ function parseCodes(text = "") {
 export function loadSettings(env = process.env) {
 	const openAccess = env.OPEN_ACCESS === "true";
 	const codes = parseCodes(env.ACCESS_CODES);
+	const adminKey = env.ADMIN_KEY || null;
 	let temporaryCode = null;
 
+	if (adminKey && adminKey.length < MIN_ADMIN_KEY_LENGTH) throw new Error(`ADMIN_KEY needs at least ${MIN_ADMIN_KEY_LENGTH} characters.`);
+	if (adminKey && [...codes.values()].includes(adminKey)) throw new Error("ADMIN_KEY can't also be an access code.");
+
 	// Fail closed: forgetting to configure codes must not create an open proxy.
-	if (!openAccess && codes.size === 0) {
+	// With an admin key you can make keys yourself, so no temporary one is needed.
+	if (!openAccess && !adminKey && codes.size === 0) {
 		temporaryCode = randomBytes(9).toString("base64url");
 		codes.set("temporary", temporaryCode);
 	}
@@ -55,6 +65,7 @@ export function loadSettings(env = process.env) {
 		openAccess,
 		codes,
 		temporaryCode,
+		adminKey,
 		// Without SESSION_SECRET, restarting the server signs everyone out.
 		secret: env.SESSION_SECRET || randomBytes(32).toString("hex"),
 		realIpHeader: (env.REAL_IP_HEADER || "").toLowerCase(),
@@ -78,6 +89,7 @@ export function parseBlockedSites(text = "") {
 // Small helpers
 // ---------------------------------------------------------------------------
 const sha256 = (text) => createHash("sha256").update(text).digest();
+const hashOf = (text) => sha256(text).toString("hex");
 
 // === stops at the first wrong character, so its timing leaks how much of a
 // guess was right. Comparing fixed-size hashes in constant time doesn't.
@@ -98,7 +110,19 @@ function isLoopback(ip = "") {
 // ---------------------------------------------------------------------------
 // The guard
 // ---------------------------------------------------------------------------
-export function createGuard(settings, { now = Date.now, log = console.log } = {}) {
+export function createGuard(settings, { now = Date.now, log = console.log, store = createStore() } = {}) {
+	const record = (type, details) => store.record({ at: now(), type, ...details });
+
+	// Everyone who may sign in: name -> { hash, source, addedAt }.
+	const keys = new Map();
+	for (const { name, hash, addedAt } of store.keys) keys.set(name, { hash, addedAt, source: "panel" });
+	for (const [name, code] of settings.codes) {
+		const hash = hashOf(code);
+		if (store.removed.includes(hash)) continue; // removed on the admin page
+		if (keys.has(name)) log(`[security] "${name}" is in both .env and the admin page. Using the one from .env.`);
+		keys.set(name, { hash, addedAt: null, source: "env" });
+	}
+
 	// Anyone can send a fake "X-Real-IP" header, so it only counts when you've
 	// said which header your own reverse proxy sets AND the request came from
 	// this machine (where that reverse proxy runs).
@@ -109,14 +133,14 @@ export function createGuard(settings, { now = Date.now, log = console.log } = {}
 	}
 
 	// --- sessions: a signed cookie "name.expiry.signature" ---
-	// The person's code is part of what gets signed, so deleting or changing a
-	// code in ACCESS_CODES also kills that person's existing cookies.
+	// The person's code is part of what gets signed, so removing or changing a
+	// key also kills that person's existing cookies.
 	const sign = (name, expiry) =>
-		createHmac("sha256", settings.secret).update(`${name}.${expiry}.${settings.codes.get(name)}`).digest("base64url");
+		createHmac("sha256", settings.secret).update(`${name}.${expiry}.${keys.get(name).hash}`).digest("base64url");
 
 	function sessionName(req) {
 		const [name, expiry, signature, extra] = (readCookie(req.headers.cookie, COOKIE) ?? "").split(".");
-		if (!signature || extra !== undefined || !settings.codes.has(name)) return null;
+		if (!signature || extra !== undefined || !keys.has(name)) return null;
 		if (!safeEqual(signature, sign(name, expiry))) return null;
 		return Number(expiry) > now() ? name : null;
 	}
@@ -142,20 +166,132 @@ export function createGuard(settings, { now = Date.now, log = console.log } = {}
 
 		let match = null;
 		if (typeof code === "string") {
-			for (const [name, real] of settings.codes) if (safeEqual(code.trim(), real)) match = name;
+			if (settings.adminKey && safeEqual(code.trim(), settings.adminKey)) {
+				failures.delete(ip);
+				log("[security] admin signed in");
+				record("admin-signed-in", { ip });
+				return { status: 200, adminToken: startAdmin() };
+			}
+			const hash = hashOf(code.trim());
+			for (const [name, key] of keys) if (safeEqual(hash, key.hash)) match = name;
 		}
 		if (!match) {
 			entry.count++;
 			failures.set(ip, entry);
 			log(`[security] wrong access code from ${ip} (${entry.count}/${GUESSES})`);
+			record("wrong-key", { ip });
 			return { status: 401 };
 		}
 		failures.delete(ip);
 		log(`[security] ${match} signed in`);
+		record("signed-in", { name: match });
 		return { status: 200, name: match };
 	}
 
+	// --- admin ---
+	// The admin's session is NOT a cookie. Browsers attach cookies to every
+	// request from our origin, and proxied sites run on our origin, so one that
+	// broke out of Scramjet could use an admin cookie. The admin page keeps this
+	// token in its own memory and sends it in a header instead.
+	const admins = new Map(); // hash of token -> expiry
+
+	function startAdmin() {
+		for (const [hash, expiry] of admins) if (expiry <= now()) admins.delete(hash);
+		const token = randomBytes(32).toString("base64url");
+		admins.set(hashOf(token), now() + ADMIN_SESSION_MS);
+		return token;
+	}
+
+	const adminHash = (req) => hashOf((req.headers.authorization ?? "").replace(/^Bearer /, ""));
+	const isAdmin = (req) => (admins.get(adminHash(req)) ?? 0) > now();
+	const endAdmin = (req) => admins.delete(adminHash(req));
+
+	// Returns the new key. This is the only time it can be seen.
+	function addKey(name) {
+		if (typeof name !== "string" || !/^[\w-]{1,32}$/.test(name)) return { status: 400 };
+		if (keys.has(name)) return { status: 409 };
+		const key = randomBytes(12).toString("base64url");
+		const entry = { name, hash: hashOf(key), addedAt: now() };
+		store.keys.push(entry);
+		try {
+			store.saveKeys();
+		} catch (err) {
+			store.keys.pop();
+			throw err;
+		}
+		keys.set(name, { hash: entry.hash, addedAt: entry.addedAt, source: "panel" });
+		record("key-added", { name });
+		return { status: 201, key };
+	}
+
+	function removeKey(name) {
+		const key = keys.get(name);
+		if (!key) return { status: 404 };
+		// Cut them off first, so a failed save can't leave them connected.
+		keys.delete(name);
+		pings.delete(name);
+		for (const connection of connections) if (connection.user === name) connection.socket.destroy();
+
+		const index = store.keys.findIndex((entry) => entry.name === name);
+		if (index >= 0) store.keys.splice(index, 1);
+		// .env still lists this code, so remember not to accept it after a restart.
+		if (key.source === "env" && !store.removed.includes(key.hash)) store.removed.push(key.hash);
+		record("key-removed", { name });
+		store.saveKeys();
+		return { status: 200 };
+	}
+
+	function overview() {
+		const names = new Set([...keys.keys(), ...open.keys()]); // visitors without a key: OPEN_ACCESS
+		return {
+			now: now(),
+			dailyLimit: settings.dailyBytes,
+			people: [...names].map((name) => ({
+				name,
+				source: keys.get(name)?.source ?? null,
+				addedAt: keys.get(name)?.addedAt ?? null,
+				connections: open.get(name) ?? 0,
+				bytesToday: bytesToday().get(name) ?? 0,
+				lastSeen: store.history.findLast((e) => e.name === name && /^(dis)?connected$/.test(e.type))?.at ?? null,
+				pings: pings.get(name) ?? [],
+			})),
+			history: store.history.slice(-200).reverse(),
+		};
+	}
+
+	// --- ping: how long a message to the person's browser and back takes ---
+	const pings = new Map(); // user -> [{ at, ms }], ms is null when no answer came
+	function watchPing(user, ws, socket) {
+		let waiting = null; // { id, at }
+		let id = 0;
+		const save = (ms) => {
+			if (!keys.has(user) && !open.has(user)) return; // just removed
+			const list = pings.get(user) ?? [];
+			list.push({ at: now(), ms });
+			pings.set(user, list.slice(-PINGS_KEPT));
+			const stats = socketPings.get(socket);
+			if (stats && ms !== null) { stats.total += ms; stats.count++; }
+		};
+		const ping = () => {
+			if (ws.readyState !== ws.OPEN) return;
+			if (waiting) save(null);
+			waiting = { id: `nova${++id}`, at: performance.now() };
+			ws.ping(waiting.id);
+		};
+		ws.on("pong", (data) => {
+			if (!waiting || String(data) !== waiting.id) return; // wisp-js sends its own pings too
+			save(Math.round(performance.now() - waiting.at));
+			waiting = null;
+		});
+		const timer = setInterval(ping, PING_EVERY_MS);
+		timer.unref();
+		ws.once("close", () => clearInterval(timer));
+		ping();
+	}
+
 	// --- tunnel limits ---
+	const connections = new Set(); // { user, socket }
+	const socketPings = new WeakMap(); // socket -> { total, count }
 	const open = new Map(); // user -> number of open sockets
 	let openTotal = 0;
 	let usage = { day: "", bytes: new Map() };
@@ -192,6 +328,11 @@ export function createGuard(settings, { now = Date.now, log = console.log } = {}
 	function track(user, socket) {
 		const startedAt = now();
 		let counted = 0;
+		const connection = { user, socket };
+		const ping = { total: 0, count: 0 };
+		connections.add(connection);
+		socketPings.set(socket, ping);
+		record("connected", { name: user });
 		open.set(user, (open.get(user) ?? 0) + 1);
 		openTotal++;
 
@@ -202,6 +343,7 @@ export function createGuard(settings, { now = Date.now, log = console.log } = {}
 			counted = total;
 			if (bytes.get(user) >= settings.dailyBytes && !socket.destroyed) {
 				log(`[security] ${user} reached the daily data limit`);
+				record("daily-limit", { name: user });
 				socket.destroy();
 			}
 		};
@@ -211,21 +353,31 @@ export function createGuard(settings, { now = Date.now, log = console.log } = {}
 		socket.once("close", () => {
 			clearInterval(timer);
 			count();
+			connections.delete(connection);
 			openTotal--;
 			const left = open.get(user) - 1;
 			if (left) open.set(user, left);
 			else open.delete(user);
+			if (!left && !keys.has(user)) pings.delete(user);
 			// Who, how long, how much. Deliberately not which sites.
+			record("disconnected", {
+				name: user,
+				seconds: Math.round((now() - startedAt) / 1000),
+				bytes: counted,
+				ping: ping.count ? Math.round(ping.total / ping.count) : null,
+			});
 			log(`[tunnel] ${user} disconnected after ${Math.round((now() - startedAt) / 1000)}s, ${(counted / 1048576).toFixed(1)} MB`);
 		});
 	}
 
-	return { sessionName, sessionCookie, signIn, checkUpgrade, track };
+	return { sessionName, sessionCookie, signIn, checkUpgrade, track, watchPing, isAdmin, endAdmin, addKey, removeKey, overview };
 }
 
 // ---------------------------------------------------------------------------
 // Response headers for our own files
 // ---------------------------------------------------------------------------
+export const ADMIN_PAGE_POLICY = "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+
 export const SECURITY_HEADERS = {
 	// Other sites can't put Nova in a frame and trick people into clicking it.
 	"Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
