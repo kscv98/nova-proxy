@@ -8,8 +8,27 @@
 
 importScripts("/controller/controller.sw.js");
 
+// Browsers shut down an idle service worker after about 30 seconds and start it
+// again for the next request. The new one has forgotten every open tab until the
+// tabs introduce themselves again, about 0.1 seconds later. Wait for that instead
+// of letting the first request through to our server, which answers "Not found".
+const PROXY_PREFIX = "/~/sj/";
+const REVIVE_MS = 5000;
+
+async function routeWhenReady(event) {
+	const giveUpAt = Date.now() + REVIVE_MS;
+	while (!$scramjetController.shouldRoute(event)) {
+		if (Date.now() > giveUpAt) {
+			return new Response("Nova lost track of this page. Reload Nova to continue.", { status: 503 });
+		}
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+	return $scramjetController.route(event);
+}
+
 addEventListener("fetch", (event) => {
-	if ($scramjetController.shouldRoute(event)) {
-		event.respondWith($scramjetController.route(event));
+	const url = new URL(event.request.url);
+	if (url.origin === location.origin && url.pathname.startsWith(PROXY_PREFIX)) {
+		event.respondWith(routeWhenReady(event));
 	}
 });
