@@ -105,6 +105,7 @@ $("access-form").addEventListener("submit", async (e) => {
 // ---------------------------------------------------------------------------
 let controller = null;
 let frame = null;
+let pageClient = null; // Scramjet's half inside the current page
 
 async function getServiceWorker() {
 	if (!("serviceWorker" in navigator)) {
@@ -129,13 +130,121 @@ async function initProxy() {
 
 	controller = new Controller({
 		serviceworker: await getServiceWorker(),
-		transport: new ReconnectingTransport(() => new Epoxy({ wisp: wispUrl() })),
+		transport: new ReconnectingTransport(() => new Epoxy({ wisp: wispUrl() }), {
+			sockets: watchSockets(window),
+		}),
 	});
 	await controller.wait();
 
 	frame = controller.createFrame($("proxy-frame"));
-	$("proxy-frame").addEventListener("load", syncAddressBar);
+
+	// "pre" runs before the site's own code, "post" once Scramjet knows the
+	// site's address. Both also run for frames inside the site; skip those.
+	const { Tap } = $scramjet;
+	Tap.tap(frame.hooks.init.pre, ({ window: page, isTopLevel }) => {
+		if (isTopLevel) watchPage(page);
+	});
+	Tap.tap(frame.hooks.init.post, ({ client, isTopLevel }) => {
+		if (!isTopLevel) return;
+		pageClient = client;
+		syncAddressBar();
+	});
+	$("proxy-frame").addEventListener("load", () => {
+		watchPage($("proxy-frame").contentWindow); // pages without hooks, such as images
+		syncAddressBar();
+		stopLoading();
+		maybeShowDataLeft();
+	});
 }
+
+// ---------------------------------------------------------------------------
+// 3b. Loading bar
+// ---------------------------------------------------------------------------
+// A proxied page can take seconds to answer, and the old page stays up until it
+// does. Without a sign that the click worked, Nova just looks broken.
+const SLOW_MS = 12000;
+const GIVE_UP_MS = 60000; // a download never "loads", so don't spin forever
+let loadingTimers = [];
+
+function startLoading() {
+	stopLoading();
+	$("bar").classList.add("loading");
+	loadingTimers = [
+		setTimeout(() => { $("notice").hidden = false; }, SLOW_MS),
+		setTimeout(stopLoading, GIVE_UP_MS),
+	];
+}
+
+function stopLoading() {
+	loadingTimers.forEach(clearTimeout);
+	$("bar").classList.remove("loading");
+	$("notice").hidden = true;
+}
+
+function onHashChange() {
+	syncAddressBar();
+	stopLoading(); // same page, nothing to load
+}
+
+// "beforeunload" fires as soon as a link is clicked. Adding the same listener
+// twice does nothing, so it's fine to call this more than once per page.
+function watchPage(page) {
+	try {
+		page.addEventListener("beforeunload", startLoading);
+		page.addEventListener("hashchange", onHashChange);
+	} catch {
+		// Not ours to touch, for example a browser error page.
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 3c. Data left today
+// ---------------------------------------------------------------------------
+// Everyone has a daily allowance. Show what's left so running out isn't a
+// surprise. The server counts every few seconds, so a minute's delay is fine.
+const USAGE_EVERY_MS = 30000;
+let lastUsageCheck = 0;
+
+// The owner sets the limit in MB (DAILY_MB_PER_USER), so count in those, and
+// call 1000 of them a GB: a 5000 MB limit then reads "5.0 GB", not "4.8 GB".
+// Always round down, so nobody is promised data they don't have.
+function formatBytes(bytes) {
+	const mb = bytes / 1024 ** 2;
+	if (mb >= 10000) return Math.floor(mb / 1000) + " GB";
+	if (mb >= 1000) return (Math.floor(mb / 100) / 10).toFixed(1) + " GB";
+	if (mb >= 1) return Math.floor(mb) + " MB";
+	return bytes > 0 ? "Under 1 MB" : "0 MB";
+}
+
+async function showDataLeft() {
+	if (document.hidden) return;
+	lastUsageCheck = Date.now();
+	try {
+		const res = await fetch("/api/usage");
+		if (!res.ok) return;
+		const { used, limit, resetsAt } = await res.json();
+		const left = Math.max(0, limit - used);
+		const badge = $("data-left");
+		// On a phone only the amount fits; the word "left" is dropped by CSS.
+		if (left > 0) badge.replaceChildren(formatBytes(left), Object.assign(document.createElement("span"), { textContent: " left" }));
+		else badge.textContent = "No data left";
+		badge.title = `Used ${formatBytes(used)} of ${formatBytes(limit)} today. ` +
+			`Resets at ${new Date(resetsAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
+		badge.classList.toggle("low", left > 0 && left < limit * 0.1);
+		badge.classList.toggle("empty", left === 0);
+		badge.hidden = false;
+	} catch {
+		// Offline for a moment; the next check will catch up.
+	}
+}
+
+// Also check after a page loads, but not more than every few seconds.
+function maybeShowDataLeft() {
+	if (Date.now() - lastUsageCheck > 5000) showDataLeft();
+}
+
+setInterval(showDataLeft, USAGE_EVERY_MS);
+document.addEventListener("visibilitychange", showDataLeft);
 
 // ---------------------------------------------------------------------------
 // 4. Navigation
@@ -158,6 +267,7 @@ function navigate(input) {
 	$("home").hidden = true;
 	$("proxy-frame").hidden = false;
 	$("bar-input").value = url;
+	startLoading();
 	frame.go(url);
 }
 
@@ -165,17 +275,20 @@ function goHome() {
 	$("proxy-frame").hidden = true;
 	$("home").hidden = false;
 	$("bar-input").value = "";
+	stopLoading();
 	$("home-input").focus();
 }
 
 // The iframe's real URL is /~/sj/<controller>/<frame>/<encoded target>.
-// Decode the tail so the address bar shows the site, not our internals.
+// Scramjet also adds notes to itself ("?$rfp=..."), which its client removes.
 function syncAddressBar() {
 	try {
-		const loc = $("proxy-frame").contentWindow.location;
-		const path = loc.pathname + loc.search + loc.hash;
-		if (!path.startsWith(frame.prefix)) return;
-		$("bar-input").value = decodeURIComponent(path.slice(frame.prefix.length));
+		if ($("proxy-frame").hidden) return;
+		const page = $("proxy-frame").contentWindow;
+		if (!page.location.pathname.startsWith(frame.prefix)) return;
+		$("bar-input").value = pageClient?.global === page
+			? pageClient.url.href
+			: decodeURIComponent(page.location.pathname.slice(frame.prefix.length));
 	} catch {
 		// Cross-origin or not yet loaded; leave the bar alone.
 	}
@@ -204,6 +317,7 @@ async function startApp() {
 		return;
 	}
 	$("bar").hidden = false;
+	showDataLeft();
 	$("home").hidden = false;
 	$("home-input").focus();
 	const status = $("status");

@@ -117,6 +117,15 @@ fastify.post("/api/session", async (req, reply) => {
 	return { signedIn: Boolean(name), adminToken };
 });
 
+// Only ever the asker's own numbers, so it's fine that proxied sites (which share
+// our origin and the cookie) could read it too.
+fastify.get("/api/usage", async (req, reply) => {
+	reply.header("Cache-Control", "no-store");
+	const usage = guard.usageFor(req.raw);
+	if (!usage) return reply.code(401).send({ error: "Sign in again." });
+	return usage;
+});
+
 // --- Admin -------------------------------------------------------------------
 fastify.register(async (admin) => {
 	admin.addHook("onRequest", async (req, reply) => {

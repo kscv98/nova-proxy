@@ -324,6 +324,20 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		return { user };
 	}
 
+	// How much of today's data a signed-in person has used, for the person
+	// themselves. Days start at midnight UTC, the same as the limit.
+	function usageFor(req) {
+		const name = settings.openAccess ? null : sessionName(req);
+		if (!settings.openAccess && !name) return null;
+		const user = name ?? `ip:${clientIp(req)}`;
+		const day = new Date(now());
+		return {
+			used: bytesToday().get(user) ?? 0,
+			limit: settings.dailyBytes,
+			resetsAt: Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1),
+		};
+	}
+
 	// Count a socket and its traffic, and cut it off at the daily limit.
 	function track(user, socket) {
 		const startedAt = now();
@@ -370,7 +384,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		});
 	}
 
-	return { sessionName, sessionCookie, signIn, checkUpgrade, track, watchPing, isAdmin, endAdmin, addKey, removeKey, overview };
+	return { sessionName, sessionCookie, signIn, checkUpgrade, usageFor, track, watchPing, isAdmin, endAdmin, addKey, removeKey, overview };
 }
 
 // ---------------------------------------------------------------------------

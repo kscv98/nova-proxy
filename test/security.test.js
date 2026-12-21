@@ -91,6 +91,20 @@ test("socket and daily data limits", () => {
 	assert.equal(guard.checkUpgrade(req).user, "alice");
 });
 
+test("people see only their own data use, and when it resets", () => {
+	let time = Date.UTC(2026, 0, 1, 18);
+	const guard = make({ DAILY_MB_PER_USER: "10" }, { now: () => time });
+	const socket = Object.assign(new EventEmitter(), { bytesRead: 3 * 1024 * 1024, bytesWritten: 0, destroy() {} });
+	guard.track("alice", socket);
+	socket.emit("close");
+	const alice = guard.usageFor(request({ cookie: cookieFor(guard, "alice") }));
+	assert.deepEqual(alice, { used: 3 * 1024 * 1024, limit: 10 * 1024 * 1024, resetsAt: Date.UTC(2026, 0, 2) });
+	assert.equal(guard.usageFor(request({ cookie: cookieFor(guard, "bob") })).used, 0);
+	assert.equal(guard.usageFor(request()), null);
+	time = Date.UTC(2026, 0, 2, 1);
+	assert.equal(guard.usageFor(request({ cookie: cookieFor(guard, "alice") })).used, 0);
+});
+
 test("blocked sites cover subdomains but not lookalikes", () => {
 	const blocked = (host) => parseBlockedSites("bad.com").some((r) => r.test(host));
 	for (const host of ["bad.com", "www.bad.com", "BAD.com", "bad.com."]) assert.ok(blocked(host), host);

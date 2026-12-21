@@ -20,7 +20,7 @@ function setup(...errors) {
 			request: async () => { stats.requests++; if (error) throw error; return { status: 200 }; },
 			connect: (...args) => { if (error) args[6](error); return [() => {}, () => {}]; },
 		};
-	}, [1, 1, 1]);
+	}, { retryDelays: [1, 1, 1] });
 	const send = (method, body = null) => transport.request(new URL("https://example.com"), method, body, [], undefined);
 	return { transport, stats, send };
 }
@@ -70,4 +70,62 @@ test("a site's failed WebSocket also clears the dead connection", async () => {
 	await new Promise((resolve) => transport.connect(new URL("wss://example.com"), [], [], () => {}, () => {}, () => {}, resolve));
 	assert.equal((await send("GET")).status, 200);
 	assert.equal(stats.connections, 2);
+});
+
+// Each connection never answers ("silent"), refuses to open ("refused") or works.
+function setupSilent(kinds, heard = false) {
+	const stats = { connections: 0, requests: 0, closedOld: 0, closedSpare: 0 };
+	const sockets = {
+		heardSince: () => heard,
+		closeOpenedBefore: () => stats.closedOld++,
+		closeOpenedAfter: () => stats.closedSpare++,
+	};
+	const transport = new ReconnectingTransport(() => {
+		const number = stats.connections++;
+		const kind = kinds[number];
+		return {
+			init: async () => {},
+			request: async () => {
+				stats.requests++;
+				if (kind === "silent") return new Promise(() => {});
+				if (kind === "refused") throw "Error: WebSocketConnectFailed";
+				if (kind === "slow") await new Promise((resolve) => setTimeout(resolve, 45));
+				return { status: 200, number };
+			},
+		};
+	}, { retryDelays: [1, 1, 1], silentMs: 10, sockets });
+	return { stats, send: (method) => transport.request(new URL("https://example.com"), method, null, [], undefined) };
+}
+const stillWaiting = (promise) => Promise.race([promise, new Promise((resolve) => setTimeout(resolve, 60, "waiting"))]);
+
+test("a silent connection is replaced, and later requests use the new one", async () => {
+	const { stats, send } = setupSilent(["silent", "works"]);
+	const results = await Promise.all([send("GET"), send("GET")]);
+	assert.deepEqual(results.map((r) => r.number), [1, 1]);
+	assert.equal((await send("GET")).number, 1);
+	assert.deepEqual([stats.connections, stats.closedOld, stats.closedSpare], [2, 1, 0]);
+});
+
+test("a slow site on a live connection is left alone", async () => {
+	const { stats, send } = setupSilent(["slow"], true);
+	assert.equal((await send("GET")).number, 0);
+	assert.deepEqual([stats.connections, stats.requests], [1, 1]);
+});
+
+test("a slow answer still counts, and the spare connection is closed", async () => {
+	const { stats, send } = setupSilent(["slow", "refused", "refused", "refused", "refused"]);
+	assert.equal((await send("GET")).number, 0);
+	assert.ok(stats.closedSpare > 0);
+	assert.equal(stats.closedOld, 0);
+});
+
+test("after being offline, a waiting request gets through by itself", async () => {
+	const { send } = setupSilent(["silent", "refused", "works"]);
+	assert.equal((await send("GET")).number, 2);
+});
+
+test("a POST is never sent twice because of silence", async () => {
+	const { stats, send } = setupSilent(["silent", "works"]);
+	assert.equal(await stillWaiting(send("POST")), "waiting");
+	assert.equal(stats.requests, 1);
 });
