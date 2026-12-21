@@ -63,6 +63,12 @@
 		<span id="data-left" class="data-left" hidden></span>
 	</header>
 
+	<!-- Members only: app.js shows this for member keys. -->
+	<nav id="tabs" class="tabs" hidden>
+		<div id="tab-list" class="tab-list" role="tablist" aria-label="Tabs"></div>
+		<button id="new-tab" class="new-tab" title="New tab" aria-label="New tab">+</button>
+	</nav>
+
 	<p id="notice" class="notice" role="status" hidden>Still loading. This site may be slow, or may not work through Nova.</p>
 
 	<main id="home" class="home" hidden>
@@ -77,7 +83,7 @@
 		</footer>
 	</main>
 
-	<iframe id="proxy-frame" class="frame" hidden></iframe>
+	<div id="frames"></div>
 
 	<!-- Order matters: the controller API reads globalThis.$scramjet on load. -->
 	<script src="/scramjet/scramjet.js" defer></script>

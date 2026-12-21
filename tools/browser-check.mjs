@@ -94,7 +94,7 @@ export async function browserCheck({ base, port, code }) {
 			say(`> ${site}`);
 			await run(`navigate("${site}")`);
 			await sleep(9000);
-			say("  PAGE:", JSON.stringify(await run(`(() => { const d = document.getElementById("proxy-frame").contentDocument; return [d?.title, d?.body?.innerText.slice(0, 120)]; })()`)));
+			say("  PAGE:", JSON.stringify(await run(`(() => { const d = document.querySelector("#frames iframe:not([hidden])")?.contentDocument; return [d?.title, d?.body?.innerText.slice(0, 120)]; })()`)));
 		}
 	} finally {
 		chrome.kill();

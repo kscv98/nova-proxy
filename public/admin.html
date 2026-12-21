@@ -30,6 +30,10 @@
 			<h2>Keys</h2>
 			<form id="add-form" class="access-form">
 				<input id="add-name" aria-label="Name for the new key" placeholder="Name, like alex" pattern="[A-Za-z0-9_\-]{1,32}" title="Letters, numbers, - and _ (32 at most)" maxlength="32" autocomplete="off" required />
+				<select id="add-type" aria-label="Key type">
+					<option value="normal">Normal</option>
+					<option value="member">Member</option>
+				</select>
 				<button class="btn primary">Add key</button>
 			</form>
 			<div id="new-key" class="new-key" hidden>
@@ -40,7 +44,7 @@
 			</div>
 			<div class="table-scroll">
 				<table>
-					<thead><tr><th>Name</th><th>Status</th><th>Ping, last 30 min</th><th>Data today</th><th></th></tr></thead>
+					<thead><tr><th>Name</th><th>Type</th><th>Status</th><th>Ping, last 30 min</th><th>Data today</th><th></th></tr></thead>
 					<tbody id="people"></tbody>
 				</table>
 			</div>

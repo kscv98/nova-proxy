@@ -1,7 +1,8 @@
 // Nova Proxy - saved data
 //
 // Two small JSON files in DATA_DIR (./data unless set):
-//   keys.json     keys made on the admin page, and .env codes removed there
+//   keys.json     keys made on the admin page, everyone's key type, and .env
+//                 codes removed there
 //   history.json  the last HISTORY_LIMIT events
 // Keys are saved as SHA-256 hashes. They are long and random, so a copy of the
 // file doesn't let anyone work a key out.
@@ -30,8 +31,11 @@ export function createStore(dir = null) {
 	}
 
 	// A damaged keys.json stops the server: guessing could let a removed key back in.
-	const { keys, removed } = read("keys.json", { keys: [], removed: [] });
-	if (!Array.isArray(keys) || !Array.isArray(removed)) throw new Error("keys.json is damaged.");
+	// Files from before key types have no "types": everyone in them is normal.
+	const { keys, removed, types = {} } = read("keys.json", { keys: [], removed: [] });
+	if (!Array.isArray(keys) || !Array.isArray(removed) || typeof types !== "object" || Array.isArray(types)) {
+		throw new Error("keys.json is damaged.");
+	}
 
 	let history = [];
 	try {
@@ -51,7 +55,8 @@ export function createStore(dir = null) {
 	return {
 		keys, // [{ name, hash, addedAt }]
 		removed, // hashes of .env codes removed on the admin page
-		saveKeys: () => write("keys.json", { keys, removed }),
+		types, // name -> "member"; anyone not listed is "normal"
+		saveKeys: () => write("keys.json", { keys, removed, types }),
 		get history() { return history; },
 		record(event) {
 			history.push(event);

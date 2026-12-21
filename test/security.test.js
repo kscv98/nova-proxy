@@ -98,7 +98,7 @@ test("people see only their own data use, and when it resets", () => {
 	guard.track("alice", socket);
 	socket.emit("close");
 	const alice = guard.usageFor(request({ cookie: cookieFor(guard, "alice") }));
-	assert.deepEqual(alice, { used: 3 * 1024 * 1024, limit: 10 * 1024 * 1024, resetsAt: Date.UTC(2026, 0, 2) });
+	assert.deepEqual(alice, { type: "normal", used: 3 * 1024 * 1024, limit: 10 * 1024 * 1024, resetsAt: Date.UTC(2026, 0, 2) });
 	assert.equal(guard.usageFor(request({ cookie: cookieFor(guard, "bob") })).used, 0);
 	assert.equal(guard.usageFor(request()), null);
 	time = Date.UTC(2026, 0, 2, 1);

@@ -17,6 +17,8 @@ const MIN_ADMIN_KEY_LENGTH = 16;
 const ADMIN_SESSION_MS = 8 * 60 * 60 * 1000;
 const PING_EVERY_MS = 15 * 1000;
 const PINGS_KEPT = 120; // per person: 30 minutes
+// Normal keys get the basic allowance. Members get more data and tabs.
+export const KEY_TYPES = ["normal", "member"];
 
 // ---------------------------------------------------------------------------
 // Settings (environment variables, see .env.example)
@@ -72,6 +74,7 @@ export function loadSettings(env = process.env) {
 		maxSocketsPerUser: positiveInt(env, "MAX_SOCKETS_PER_USER", 8),
 		maxSockets: positiveInt(env, "MAX_SOCKETS", 100),
 		dailyBytes: positiveInt(env, "DAILY_MB_PER_USER", 5000) * 1024 * 1024,
+		memberDailyBytes: positiveInt(env, "MEMBER_DAILY_MB", 10000) * 1024 * 1024,
 	};
 }
 
@@ -122,6 +125,10 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		if (keys.has(name)) log(`[security] "${name}" is in both .env and the admin page. Using the one from .env.`);
 		keys.set(name, { hash, addedAt: null, source: "env" });
 	}
+
+	// Visitors without a key (OPEN_ACCESS) are normal.
+	const typeOf = (name) => (store.types[name] === "member" && keys.has(name) ? "member" : "normal");
+	const limitFor = (name) => (typeOf(name) === "member" ? settings.memberDailyBytes : settings.dailyBytes);
 
 	// Anyone can send a fake "X-Real-IP" header, so it only counts when you've
 	// said which header your own reverse proxy sets AND the request came from
@@ -207,21 +214,43 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 	const endAdmin = (req) => admins.delete(adminHash(req));
 
 	// Returns the new key. This is the only time it can be seen.
-	function addKey(name) {
+	function addKey(name, type = "normal") {
 		if (typeof name !== "string" || !/^[\w-]{1,32}$/.test(name)) return { status: 400 };
+		if (!KEY_TYPES.includes(type)) return { status: 400 };
 		if (keys.has(name)) return { status: 409 };
 		const key = randomBytes(12).toString("base64url");
 		const entry = { name, hash: hashOf(key), addedAt: now() };
 		store.keys.push(entry);
+		if (type === "member") store.types[name] = type;
 		try {
 			store.saveKeys();
 		} catch (err) {
 			store.keys.pop();
+			delete store.types[name];
 			throw err;
 		}
 		keys.set(name, { hash: entry.hash, addedAt: entry.addedAt, source: "panel" });
-		record("key-added", { name });
+		record("key-added", { name, keyType: type });
 		return { status: 201, key };
+	}
+
+	// Takes effect at once for data. Tabs appear or go the next time they open Nova.
+	function setKeyType(name, type) {
+		if (!keys.has(name)) return { status: 404 };
+		if (!KEY_TYPES.includes(type)) return { status: 400 };
+		if (typeOf(name) === type) return { status: 200 };
+		const before = store.types[name];
+		if (type === "member") store.types[name] = type;
+		else delete store.types[name];
+		try {
+			store.saveKeys();
+		} catch (err) {
+			if (before) store.types[name] = before;
+			else delete store.types[name];
+			throw err;
+		}
+		record("key-type", { name, keyType: type });
+		return { status: 200 };
 	}
 
 	function removeKey(name) {
@@ -234,6 +263,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 
 		const index = store.keys.findIndex((entry) => entry.name === name);
 		if (index >= 0) store.keys.splice(index, 1);
+		delete store.types[name]; // a new key with this name starts as normal
 		// .env still lists this code, so remember not to accept it after a restart.
 		if (key.source === "env" && !store.removed.includes(key.hash)) store.removed.push(key.hash);
 		record("key-removed", { name });
@@ -245,9 +275,10 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		const names = new Set([...keys.keys(), ...open.keys()]); // visitors without a key: OPEN_ACCESS
 		return {
 			now: now(),
-			dailyLimit: settings.dailyBytes,
 			people: [...names].map((name) => ({
 				name,
+				type: typeOf(name),
+				dailyLimit: limitFor(name),
 				source: keys.get(name)?.source ?? null,
 				addedAt: keys.get(name)?.addedAt ?? null,
 				connections: open.get(name) ?? 0,
@@ -320,7 +351,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		const user = name ?? `ip:${clientIp(req)}`;
 		if (openTotal >= settings.maxSockets) return { status: 503 };
 		if ((open.get(user) ?? 0) >= settings.maxSocketsPerUser) return { status: 429 };
-		if ((bytesToday().get(user) ?? 0) >= settings.dailyBytes) return { status: 429 };
+		if ((bytesToday().get(user) ?? 0) >= limitFor(user)) return { status: 429 };
 		return { user };
 	}
 
@@ -332,8 +363,9 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		const user = name ?? `ip:${clientIp(req)}`;
 		const day = new Date(now());
 		return {
+			type: typeOf(user),
 			used: bytesToday().get(user) ?? 0,
-			limit: settings.dailyBytes,
+			limit: limitFor(user),
 			resetsAt: Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1),
 		};
 	}
@@ -355,7 +387,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 			const bytes = bytesToday();
 			bytes.set(user, (bytes.get(user) ?? 0) + total - counted);
 			counted = total;
-			if (bytes.get(user) >= settings.dailyBytes && !socket.destroyed) {
+			if (bytes.get(user) >= limitFor(user) && !socket.destroyed) {
 				log(`[security] ${user} reached the daily data limit`);
 				record("daily-limit", { name: user });
 				socket.destroy();
@@ -384,7 +416,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		});
 	}
 
-	return { sessionName, sessionCookie, signIn, checkUpgrade, usageFor, track, watchPing, isAdmin, endAdmin, addKey, removeKey, overview };
+	return { sessionName, sessionCookie, signIn, checkUpgrade, usageFor, track, setKeyType, watchPing, isAdmin, endAdmin, addKey, removeKey, overview };
 }
 
 // ---------------------------------------------------------------------------

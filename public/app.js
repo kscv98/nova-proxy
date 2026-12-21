@@ -7,7 +7,7 @@
 //   3. Create a Scramjet Controller, wired to:
 //        - the service worker (which intercepts /~/sj/... requests), and
 //        - an Epoxy transport (TLS in the browser, tunneled over Wisp).
-//   4. Create a Frame (a managed iframe) and navigate it.
+//   4. Open a tab: a Frame (a managed iframe) to navigate. Members get more.
 
 "use strict";
 
@@ -104,8 +104,6 @@ $("access-form").addEventListener("submit", async (e) => {
 // 2 + 3. Service worker and controller
 // ---------------------------------------------------------------------------
 let controller = null;
-let frame = null;
-let pageClient = null; // Scramjet's half inside the current page
 
 async function getServiceWorker() {
 	if (!("serviceWorker" in navigator)) {
@@ -128,6 +126,7 @@ async function initProxy() {
 	// lower-level epoxy-tls class, not a ProxyTransport.)
 	const Epoxy = EpoxyTransport.default;
 
+	// One controller and one connection to Nova, shared by every tab.
 	controller = new Controller({
 		serviceworker: await getServiceWorker(),
 		transport: new ReconnectingTransport(() => new Epoxy({ wisp: wispUrl() }), {
@@ -135,27 +134,137 @@ async function initProxy() {
 		}),
 	});
 	await controller.wait();
+	openTab();
+}
 
-	frame = controller.createFrame($("proxy-frame"));
+// ---------------------------------------------------------------------------
+// 3a. Tabs
+// ---------------------------------------------------------------------------
+// Every tab is its own iframe and Scramjet frame. Everyone has at least one;
+// members can open more. Only the active tab is shown.
+const MAX_TABS = 10;
+const tabs = [];
+let activeTab = null;
+let tabsAllowed = false;
+
+// Members only. Called when the server says this key is a member key.
+function allowTabs() {
+	if (tabsAllowed) return;
+	tabsAllowed = true;
+	document.body.classList.add("has-tabs");
+	$("tabs").hidden = false;
+	renderTabs();
+}
+
+function openTab(url = null) {
+	if (!controller || tabs.length >= MAX_TABS) return null;
+	const iframe = Object.assign(document.createElement("iframe"), { className: "frame", hidden: true });
+	$("frames").append(iframe);
+	const tab = {
+		iframe,
+		frame: controller.createFrame(iframe),
+		client: null, // Scramjet's half inside the current page
+		home: true, // showing Nova's home screen instead of a site
+		address: "",
+		title: "",
+		loading: false,
+		slow: false,
+		timers: [],
+	};
+	tab.onLeave = () => startLoading(tab);
+	tab.onHashChange = () => { syncAddress(tab); stopLoading(tab); };
 
 	// "pre" runs before the site's own code, "post" once Scramjet knows the
 	// site's address. Both also run for frames inside the site; skip those.
 	const { Tap } = $scramjet;
-	Tap.tap(frame.hooks.init.pre, ({ window: page, isTopLevel }) => {
-		if (isTopLevel) watchPage(page);
+	Tap.tap(tab.frame.hooks.init.pre, ({ window: page, isTopLevel }) => {
+		if (isTopLevel) watchPage(tab, page);
 	});
-	Tap.tap(frame.hooks.init.post, ({ client, isTopLevel }) => {
+	Tap.tap(tab.frame.hooks.init.post, ({ client, isTopLevel }) => {
 		if (!isTopLevel) return;
-		pageClient = client;
-		syncAddressBar();
+		tab.client = client;
+		syncAddress(tab);
 	});
-	$("proxy-frame").addEventListener("load", () => {
-		watchPage($("proxy-frame").contentWindow); // pages without hooks, such as images
-		syncAddressBar();
-		stopLoading();
+	iframe.addEventListener("load", () => {
+		watchPage(tab, iframe.contentWindow); // pages without hooks, such as images
+		syncAddress(tab);
+		updateTitle(tab);
+		stopLoading(tab);
 		maybeShowDataLeft();
 	});
+
+	tabs.push(tab);
+	switchTo(tab);
+	if (url) navigate(url);
+	return tab;
 }
+
+function closeTab(tab) {
+	const index = tabs.indexOf(tab);
+	if (index < 0) return;
+	stopLoading(tab);
+	tabs.splice(index, 1);
+	tab.iframe.remove();
+	// The controller keeps a list of its frames; let this one go.
+	const frames = controller.frames;
+	if (frames?.includes(tab.frame)) frames.splice(frames.indexOf(tab.frame), 1);
+	if (!tabs.length) return openTab();
+	if (tab === activeTab) switchTo(tabs[Math.min(index, tabs.length - 1)]);
+	else renderTabs();
+}
+
+function switchTo(tab) {
+	activeTab = tab;
+	for (const other of tabs) other.iframe.hidden = other !== tab || other.home;
+	$("home").hidden = !tab.home;
+	$("bar-input").value = tab.home ? "" : tab.address;
+	renderLoading();
+	renderTabs();
+	if (tab.home) $("home-input").focus();
+}
+
+function tabLabel(tab) {
+	if (tab.home) return "New tab";
+	if (tab.title) return tab.title;
+	try { return new URL(tab.address).hostname; } catch { return "Loading…"; }
+}
+
+function updateTitle(tab) {
+	try {
+		const title = tab.iframe.contentDocument?.title?.trim() ?? "";
+		if (title === tab.title) return;
+		tab.title = title;
+		renderTabs();
+	} catch {
+		// Not readable right now; keep the old title.
+	}
+}
+
+function renderTabs() {
+	if (!tabsAllowed) return;
+	$("tab-list").replaceChildren(...tabs.map((tab) => {
+		const label = tabLabel(tab);
+		const button = Object.assign(document.createElement("button"), {
+			className: "tab" + (tab === activeTab ? " active" : "") + (tab.loading ? " loading" : ""),
+			title: tab.home ? label : `${label}\n${tab.address}`,
+		});
+		button.setAttribute("role", "tab");
+		button.setAttribute("aria-selected", tab === activeTab);
+		button.append(Object.assign(document.createElement("span"), { className: "tab-title", textContent: label }));
+		const close = Object.assign(document.createElement("span"), { className: "tab-close", textContent: "×", title: "Close tab" });
+		close.setAttribute("aria-label", `Close ${label}`);
+		close.addEventListener("click", (e) => { e.stopPropagation(); closeTab(tab); });
+		button.append(close);
+		button.addEventListener("click", () => switchTo(tab));
+		button.addEventListener("auxclick", (e) => { if (e.button === 1) closeTab(tab); }); // middle click
+		return button;
+	}));
+	$("new-tab").disabled = tabs.length >= MAX_TABS;
+	$("tab-list").querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+// Sites change their title as they go (unread counts, video names).
+setInterval(() => { if (tabsAllowed && !document.hidden) tabs.forEach(updateTitle); }, 2000);
 
 // ---------------------------------------------------------------------------
 // 3b. Loading bar
@@ -164,34 +273,36 @@ async function initProxy() {
 // does. Without a sign that the click worked, Nova just looks broken.
 const SLOW_MS = 12000;
 const GIVE_UP_MS = 60000; // a download never "loads", so don't spin forever
-let loadingTimers = [];
 
-function startLoading() {
-	stopLoading();
-	$("bar").classList.add("loading");
-	loadingTimers = [
-		setTimeout(() => { $("notice").hidden = false; }, SLOW_MS),
-		setTimeout(stopLoading, GIVE_UP_MS),
+function startLoading(tab) {
+	stopLoading(tab);
+	tab.loading = true;
+	tab.timers = [
+		setTimeout(() => { tab.slow = true; renderLoading(); }, SLOW_MS),
+		setTimeout(() => stopLoading(tab), GIVE_UP_MS),
 	];
+	renderLoading();
+	renderTabs();
 }
 
-function stopLoading() {
-	loadingTimers.forEach(clearTimeout);
-	$("bar").classList.remove("loading");
-	$("notice").hidden = true;
+function stopLoading(tab) {
+	tab.timers.forEach(clearTimeout);
+	const changed = tab.loading;
+	tab.loading = tab.slow = false;
+	if (changed) { renderLoading(); renderTabs(); }
 }
 
-function onHashChange() {
-	syncAddressBar();
-	stopLoading(); // same page, nothing to load
+function renderLoading() {
+	$("bar").classList.toggle("loading", Boolean(activeTab?.loading));
+	$("notice").hidden = !activeTab?.slow;
 }
 
 // "beforeunload" fires as soon as a link is clicked. Adding the same listener
 // twice does nothing, so it's fine to call this more than once per page.
-function watchPage(page) {
+function watchPage(tab, page) {
 	try {
-		page.addEventListener("beforeunload", startLoading);
-		page.addEventListener("hashchange", onHashChange);
+		page.addEventListener("beforeunload", tab.onLeave);
+		page.addEventListener("hashchange", tab.onHashChange);
 	} catch {
 		// Not ours to touch, for example a browser error page.
 	}
@@ -222,13 +333,14 @@ async function showDataLeft() {
 	try {
 		const res = await fetch("/api/usage");
 		if (!res.ok) return;
-		const { used, limit, resetsAt } = await res.json();
+		const { type, used, limit, resetsAt } = await res.json();
+		if (type === "member") allowTabs();
 		const left = Math.max(0, limit - used);
 		const badge = $("data-left");
 		// On a phone only the amount fits; the word "left" is dropped by CSS.
 		if (left > 0) badge.replaceChildren(formatBytes(left), Object.assign(document.createElement("span"), { textContent: " left" }));
 		else badge.textContent = "No data left";
-		badge.title = `Used ${formatBytes(used)} of ${formatBytes(limit)} today. ` +
+		badge.title = (type === "member" ? "Member. " : "") + `Used ${formatBytes(used)} of ${formatBytes(limit)} today. ` +
 			`Resets at ${new Date(resetsAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
 		badge.classList.toggle("low", left > 0 && left < limit * 0.1);
 		badge.classList.toggle("empty", left === 0);
@@ -261,34 +373,36 @@ function toUrl(input) {
 	return SEARCH_URL.replace("%s", encodeURIComponent(text));
 }
 
-function navigate(input) {
+function navigate(input, tab = activeTab) {
 	const url = toUrl(input);
-	if (!url || !frame) return;
-	$("home").hidden = true;
-	$("proxy-frame").hidden = false;
-	$("bar-input").value = url;
-	startLoading();
-	frame.go(url);
+	if (!url || !tab) return;
+	tab.home = false;
+	tab.address = url;
+	tab.title = "";
+	if (tab === activeTab) switchTo(tab);
+	startLoading(tab);
+	tab.frame.go(url);
 }
 
 function goHome() {
-	$("proxy-frame").hidden = true;
-	$("home").hidden = false;
-	$("bar-input").value = "";
-	stopLoading();
-	$("home-input").focus();
+	if (!activeTab) return;
+	stopLoading(activeTab);
+	activeTab.home = true;
+	switchTo(activeTab);
 }
 
 // The iframe's real URL is /~/sj/<controller>/<frame>/<encoded target>.
 // Scramjet also adds notes to itself ("?$rfp=..."), which its client removes.
-function syncAddressBar() {
+function syncAddress(tab) {
 	try {
-		if ($("proxy-frame").hidden) return;
-		const page = $("proxy-frame").contentWindow;
-		if (!page.location.pathname.startsWith(frame.prefix)) return;
-		$("bar-input").value = pageClient?.global === page
-			? pageClient.url.href
-			: decodeURIComponent(page.location.pathname.slice(frame.prefix.length));
+		if (tab.home) return;
+		const page = tab.iframe.contentWindow;
+		if (!page.location.pathname.startsWith(tab.frame.prefix)) return;
+		tab.address = tab.client?.global === page
+			? tab.client.url.href
+			: decodeURIComponent(page.location.pathname.slice(tab.frame.prefix.length));
+		if (tab === activeTab) $("bar-input").value = tab.address;
+		renderTabs();
 	} catch {
 		// Cross-origin or not yet loaded; leave the bar alone.
 	}
@@ -297,15 +411,17 @@ function syncAddressBar() {
 $("home-form").addEventListener("submit", (e) => {
 	e.preventDefault();
 	navigate($("home-input").value);
+	$("home-input").value = "";
 });
 $("bar-form").addEventListener("submit", (e) => {
 	e.preventDefault();
 	navigate($("bar-input").value);
 });
 $("home-btn").addEventListener("click", goHome);
-$("back-btn").addEventListener("click", () => frame?.back());
-$("fwd-btn").addEventListener("click", () => frame?.forward());
-$("reload-btn").addEventListener("click", () => frame?.reload());
+$("back-btn").addEventListener("click", () => activeTab?.frame.back());
+$("fwd-btn").addEventListener("click", () => activeTab?.frame.forward());
+$("reload-btn").addEventListener("click", () => activeTab?.frame.reload());
+$("new-tab").addEventListener("click", () => openTab());
 
 // ---------------------------------------------------------------------------
 // Boot

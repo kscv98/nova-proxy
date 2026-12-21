@@ -76,6 +76,11 @@ html, body {
 	padding: 0.6rem 0.9rem; outline: none;
 }
 .access-form input:focus { border-color: var(--accent); }
+.admin select {
+	font: inherit; color: var(--text); background: var(--bg);
+	border: 1px solid var(--border); border-radius: 8px; padding: 0.45rem 0.6rem;
+}
+.admin select:focus { outline: none; border-color: var(--accent); }
 
 /* ---------- top bar ---------- */
 .bar {
@@ -154,12 +159,41 @@ html, body {
 .foot { position: fixed; bottom: 1rem; font-size: 0.85rem; }
 .foot a { color: var(--muted); }
 
+/* ---------- tabs (member keys) ---------- */
+.tabs {
+	position: fixed; top: 48px; left: 0; right: 0; height: 36px; z-index: 9;
+	display: flex; align-items: flex-end; gap: 0.25rem;
+	padding: 0 0.5rem; background: var(--bg); border-bottom: 1px solid var(--border);
+}
+.tab-list { display: flex; gap: 0.25rem; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tab {
+	display: flex; align-items: center; gap: 0.35rem; flex: 0 1 200px; min-width: 90px; height: 30px;
+	padding: 0 0.4rem 0 0.75rem; font: inherit; font-size: 0.85rem; color: var(--muted);
+	background: transparent; border: 1px solid transparent; border-bottom: none;
+	border-radius: 8px 8px 0 0; cursor: pointer;
+}
+.tab:hover { background: #ffffff08; }
+.tab.active { color: var(--text); background: var(--panel); border-color: var(--border); }
+.tab.loading .tab-title { opacity: 0.6; }
+.tab-title { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
+.tab-close { width: 1.3rem; height: 1.3rem; line-height: 1.3rem; border-radius: 4px; text-align: center; }
+.tab-close:hover { background: #ffffff18; color: var(--text); }
+.new-tab {
+	flex: none; align-self: center; width: 28px; height: 28px; font: inherit; font-size: 1.1rem;
+	color: var(--muted); background: none; border: none; border-radius: 6px; cursor: pointer;
+}
+.new-tab:hover { background: #ffffff10; color: var(--text); }
+.new-tab:disabled { opacity: 0.3; cursor: default; }
+
 /* ---------- proxied page ---------- */
 .frame {
 	position: fixed; top: 48px; left: 0;
 	width: 100%; height: calc(100% - 48px);
 	border: none; background: #fff;
 }
+.has-tabs .frame { top: 84px; height: calc(100% - 84px); }
+.has-tabs .notice { top: 94px; }
+.has-tabs .home { padding-top: 6rem; }
 
 /* ---------- admin page ---------- */
 .admin { max-width: 960px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }

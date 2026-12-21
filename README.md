@@ -44,7 +44,21 @@ Serverless hosts like Vercel can't run it, because they don't support WebSocket 
 
 Enter your `ADMIN_KEY` where you'd enter an access code, or open `/admin.html`.
 You can make and remove keys, see who is connected and their ping, and read the
-recent history. The admin key can't browse: make yourself a normal key for that.
+recent history. The admin key can't browse: make yourself a member key for that.
+
+There are three kinds of key:
+
+| Type | Daily data | Tabs | Made with |
+|---|---|---|---|
+| Admin | Can't browse | | `ADMIN_KEY` in `.env` |
+| Normal | `DAILY_MB_PER_USER` (5000 MB) | No | The admin page (the default), or `ACCESS_CODES` |
+| Member | `MEMBER_DAILY_MB` (10000 MB) | Yes | The admin page |
+
+Change a key's type on the admin page at any time, including codes from `ACCESS_CODES`.
+The new data limit applies at once. Tabs appear within 30 seconds of becoming a member, and go
+the next time that person opens Nova after becoming normal, so no open page is closed under them.
+Tabs are a convenience shown by the page, not a security boundary: the data limit is
+what the server enforces.
 
 - A new key is shown once. Only its hash is saved, so write it down.
 - Removing a key disconnects that person at once. This also works for codes in `ACCESS_CODES`.

@@ -132,3 +132,53 @@ test("the overview never contains keys or hashes", () => {
 	const text = JSON.stringify(guard.overview());
 	for (const secret of [key, "alice-code-123", ADMIN_KEY, "hash"]) assert.ok(!text.includes(secret));
 });
+
+test("members get more data, and the type survives a restart", (t) => {
+	const dir = tempDir(t);
+	const guard = make(createStore(dir), {}, { DAILY_MB_PER_USER: "1", MEMBER_DAILY_MB: "3" });
+	const { key } = guard.addKey("dana", "member");
+	assert.equal(guard.signIn(request(), key).name, "dana");
+	const usage = (g, name) => g.usageFor(withCookie(g, name));
+	assert.deepEqual([usage(guard, "dana").type, usage(guard, "dana").limit], ["member", 3 * 1024 * 1024]);
+	assert.deepEqual([usage(guard, "alice").type, usage(guard, "alice").limit], ["normal", 1024 * 1024]);
+
+	// 2 MB is over the normal limit but not the member one.
+	const socket = fakeSocket();
+	guard.track("dana", socket);
+	socket.bytesRead = 2 * 1024 * 1024;
+	socket.emit("close");
+	assert.ok(guard.checkUpgrade(withCookie(guard, "dana")).user);
+	assert.equal(make(createStore(dir), {}, { MEMBER_DAILY_MB: "3" }).overview().people.find((p) => p.name === "dana").type, "member");
+});
+
+test("key types can be changed, also for .env codes, and bad types are refused", (t) => {
+	const dir = tempDir(t);
+	const guard = make(createStore(dir));
+	assert.equal(guard.addKey("erin", "admin").status, 400);
+	assert.equal(guard.addKey("erin", "boss").status, 400);
+	assert.equal(guard.setKeyType("alice", "member").status, 200);
+	assert.equal(guard.usageFor(withCookie(guard, "alice")).type, "member");
+	assert.equal(make(createStore(dir)).usageFor(withCookie(guard, "alice")).type, "member");
+	assert.equal(guard.setKeyType("alice", "admin").status, 400);
+	assert.equal(guard.setKeyType("nobody", "member").status, 404);
+	assert.equal(guard.setKeyType("alice", "normal").status, 200);
+	assert.equal(make(createStore(dir)).usageFor(withCookie(guard, "alice")).type, "normal");
+	// Changing the type doesn't sign them out.
+	assert.ok(guard.checkUpgrade(withCookie(guard, "alice")).user);
+});
+
+test("a removed member's name comes back as a normal key", () => {
+	const guard = make();
+	guard.addKey("fay", "member");
+	guard.removeKey("fay");
+	guard.addKey("fay");
+	assert.equal(guard.usageFor(withCookie(guard, "fay")).type, "normal");
+});
+
+test("old keys.json files without types still load", (t) => {
+	const dir = tempDir(t);
+	writeFileSync(join(dir, "keys.json"), JSON.stringify({ keys: [], removed: [] }));
+	assert.equal(make(createStore(dir)).usageFor(withCookie(make(createStore(dir)), "alice")).type, "normal");
+	writeFileSync(join(dir, "keys.json"), JSON.stringify({ keys: [], removed: [], types: [] }));
+	assert.throws(() => createStore(dir), /damaged/);
+});

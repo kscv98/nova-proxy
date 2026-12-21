@@ -135,9 +135,13 @@ fastify.register(async (admin) => {
 	admin.get("/", async () => guard.overview());
 	admin.delete("/session", async (req) => ({ signedOut: guard.endAdmin(req.raw) }));
 	admin.post("/keys", async (req, reply) => {
-		const { status, key } = guard.addKey(req.body?.name);
+		const { status, key } = guard.addKey(req.body?.name, req.body?.type);
 		reply.code(status);
 		return { key };
+	});
+	admin.patch("/keys/:name", async (req, reply) => {
+		reply.code(guard.setKeyType(req.params.name, req.body?.type).status);
+		return {};
 	});
 	admin.delete("/keys/:name", async (req, reply) => {
 		reply.code(guard.removeKey(req.params.name).status);

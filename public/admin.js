@@ -105,24 +105,33 @@ async function act(action) {
 $("add-form").addEventListener("submit", (e) => {
 	e.preventDefault();
 	const name = $("add-name").value.trim();
+	const type = $("add-type").value;
 	act(async () => {
-		const { status, data } = await api("/keys", "POST", { name });
+		const { status, data } = await api("/keys", "POST", { name, type });
 		if (status === 409) return `"${name}" already has a key.`;
 		if (status === 400) return "Use only letters, numbers, - and _ in the name.";
 		if (status !== 201) return "Couldn't save the key.";
 		$("add-name").value = "";
-		$("new-key-name").textContent = name;
+		$("new-key-name").textContent = `${name} (${TYPE_NAMES[type]})`;
+		$("new-key-name").dataset.name = name;
 		$("new-key-value").textContent = data.key;
 		$("copy-key").textContent = "Copy";
 		$("new-key").hidden = false;
 	});
 });
 
+function changeType(name, type) {
+	act(async () => {
+		const { status } = await api("/keys/" + encodeURIComponent(name), "PATCH", { type });
+		if (status !== 200) return `Couldn't change the type for "${name}".`;
+	});
+}
+
 function remove(name) {
 	if (!confirm(`Remove the key for "${name}"? They'll be disconnected right away.`)) return;
 	act(async () => {
 		const { status } = await api("/keys/" + encodeURIComponent(name), "DELETE");
-		if ($("new-key-name").textContent === name) hideNewKey();
+		if ($("new-key-name").dataset.name === name) hideNewKey();
 		if (status >= 500) return `"${name}" is disconnected, but saving failed, so the key may work again after a restart.`;
 	});
 }
@@ -130,8 +139,23 @@ function remove(name) {
 // ---------------------------------------------------------------------------
 // Drawing
 // ---------------------------------------------------------------------------
+const TYPE_NAMES = { normal: "Normal", member: "Member" };
+
+// A menu for people with a key; visitors without one (OPEN_ACCESS) are just normal.
+function typeCell(person) {
+	if (!person.source) return el("td", { className: "muted" }, TYPE_NAMES[person.type]);
+	const menu = el("select", { ariaLabel: `Key type for ${person.name}` },
+		...Object.entries(TYPE_NAMES).map(([value, label]) => el("option", { value, label, selected: value === person.type })));
+	menu.dataset.name = person.name;
+	menu.addEventListener("change", () => changeType(person.name, menu.value));
+	return el("td", {}, menu, el("div", { className: "muted" }, person.type === "member" ? "Tabs" : "No tabs"));
+}
+
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 const when = (at) => new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-const size = (bytes) => bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GB` : `${(bytes / 2 ** 20).toFixed(1)} MB`;
+// Same units as the limits in .env and the badge people see: 1000 MB is 1 GB.
+const size = (bytes) => bytes >= 1000 * 2 ** 20 ? `${(bytes / 2 ** 20 / 1000).toFixed(1)} GB` : `${(bytes / 2 ** 20).toFixed(1)} MB`;
 const duration = (s) => s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
 
 function svg(tag, attributes) {
@@ -184,7 +208,7 @@ function pingCell(pings, now) {
 	return el("td", {}, chart, text);
 }
 
-function personRow(person, { now, dailyLimit }) {
+function personRow(person, { now }) {
 	const status = person.connections
 		? el("td", {}, el("span", { className: "online" }, "● Online"))
 		: el("td", { className: "muted" }, person.lastSeen ? `Last seen ${when(person.lastSeen)}` : "Never connected");
@@ -198,8 +222,8 @@ function personRow(person, { now, dailyLimit }) {
 		button.addEventListener("click", () => remove(person.name));
 		last.append(button);
 	}
-	return el("tr", {}, name, status, pingCell(person.pings, now),
-		el("td", {}, size(person.bytesToday), el("div", { className: "muted" }, `of ${size(dailyLimit)}`)), last);
+	return el("tr", {}, name, typeCell(person), status, pingCell(person.pings, now),
+		el("td", {}, size(person.bytesToday), el("div", { className: "muted" }, `of ${size(person.dailyLimit)}`)), last);
 }
 
 const EVENTS = {
@@ -208,7 +232,8 @@ const EVENTS = {
 	"signed-in": () => "Signed in",
 	"admin-signed-in": (e) => `Signed in from ${e.ip}`,
 	"wrong-key": (e) => `Wrong key from ${e.ip}`,
-	"key-added": () => "Key added",
+	"key-added": (e) => `Key added${e.keyType ? ` (${TYPE_NAMES[e.keyType]})` : ""}`,
+	"key-type": (e) => `Changed to ${TYPE_NAMES[e.keyType]}`,
 	"key-removed": () => "Key removed",
 	"daily-limit": () => "Reached the daily data limit",
 };
@@ -227,14 +252,16 @@ async function refresh() {
 	$("login").hidden = true;
 	$("admin").hidden = false;
 	const focused = document.activeElement?.dataset?.name;
-	$("people").replaceChildren(...(data.people.length ? data.people.map((p) => personRow(p, data)) : [emptyRow(5, "No keys yet. Add one above.")]));
+	const tag = document.activeElement?.tagName;
+	$("people").replaceChildren(...(data.people.length ? data.people.map((p) => personRow(p, data)) : [emptyRow(6, "No keys yet. Add one above.")]));
 	$("history").replaceChildren(...(data.history.length ? data.history.map(historyRow) : [emptyRow(3, "Nothing yet.")]));
-	if (focused) [...$("people").querySelectorAll("button")].find((b) => b.dataset.name === focused)?.focus();
+	// Put focus back on the same control after redrawing.
+	if (focused) [...$("people").querySelectorAll(tag === "SELECT" ? "select" : "button")].find((b) => b.dataset.name === focused)?.focus();
 }
 
 setInterval(async () => {
-	// Don't redraw a chart while someone is reading it.
-	if (!token || document.hidden || document.querySelector(".spark:hover")) return;
+	// Don't redraw a chart while someone is reading it, or close a menu they opened.
+	if (!token || document.hidden || document.querySelector(".spark:hover") || document.activeElement?.tagName === "SELECT") return;
 	try {
 		await refresh();
 		if ($("message").textContent === "Can't reach the server.") $("message").textContent = "";
