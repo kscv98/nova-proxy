@@ -17,7 +17,7 @@ import { WebSocketServer } from "ws";
 import { server as wisp, logging } from "@mercuryworkshop/wisp-js/server";
 import { scramjetPath } from "@mercuryworkshop/scramjet/path";
 import { controllerPath } from "@mercuryworkshop/scramjet-controller/path";
-import { createGuard, loadSettings, parseBlockedSites, ADMIN_PAGE_POLICY, SECURITY_HEADERS } from "./security.js";
+import { createGuard, loadSettings, parseBlockedSites, ADMIN_PAGE_POLICY, PLAY_PAGE_POLICY, SECURITY_HEADERS } from "./security.js";
 import { createStore } from "./store.js";
 
 // Optional settings file, see .env.example. Real environment variables win.
@@ -179,6 +179,7 @@ fastify.register(async (admin) => {
 // the file being served, so a differently spelled URL can't dodge it.
 const setHeaders = (reply, path) => {
 	if (path.endsWith("admin.html")) reply.header("Content-Security-Policy", ADMIN_PAGE_POLICY);
+	if (path.endsWith("play.html")) reply.header("Content-Security-Policy", PLAY_PAGE_POLICY);
 };
 fastify.register(fastifyStatic, { root: publicPath, decorateReply: true, setHeaders });
 fastify.register(fastifyStatic, { root: scramjetPath, prefix: "/scramjet/", decorateReply: false });

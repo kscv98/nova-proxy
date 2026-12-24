@@ -519,6 +519,25 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 // ---------------------------------------------------------------------------
 export const ADMIN_PAGE_POLICY = "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
+// Games are other people's code. "sandbox" gives this page a throwaway origin, so a
+// game can't read Nova's storage or use your session, even if someone opens the page
+// directly. The rest lets it talk to the games CDN and nobody else (no ads or trackers).
+const GAMES_CDN = "https://cdn.jsdelivr.net";
+export const PLAY_PAGE_POLICY = [
+	"sandbox allow-scripts allow-pointer-lock",
+	"default-src 'none'",
+	`script-src 'self' ${GAMES_CDN} 'unsafe-inline' 'unsafe-eval'`,
+	`style-src ${GAMES_CDN} 'unsafe-inline'`,
+	`img-src ${GAMES_CDN} data: blob:`,
+	`media-src ${GAMES_CDN} data: blob:`,
+	`font-src ${GAMES_CDN} data:`,
+	`connect-src ${GAMES_CDN} data: blob:`,
+	"worker-src blob:",
+	`base-uri ${GAMES_CDN}`,
+	"form-action 'none'",
+	"frame-ancestors 'self'",
+].join("; ");
+
 export const SECURITY_HEADERS = {
 	// Other sites can't put Nova in a frame and trick people into clicking it.
 	"Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",

@@ -122,10 +122,11 @@ html, body {
 	.data-left span { display: none; }
 }
 
+.bar .games-btn { flex: none; font-size: 0.85rem; }
 .bar .sign-out { flex: none; font-size: 0.85rem; color: var(--muted); white-space: nowrap; }
 .bar .sign-out:hover { color: var(--text); }
-/* No room on a phone: the home screen has a link instead. */
-@media (max-width: 560px) { .bar .sign-out { display: none; } }
+/* No room on a phone: the home screen has both instead. */
+@media (max-width: 560px) { .bar .sign-out, .bar .games-btn { display: none; } }
 
 /* A light running along the bottom of the bar while a page loads. */
 .bar.loading::after {
@@ -203,6 +204,13 @@ html, body {
 .has-tabs .frame { top: 84px; height: calc(100% - 84px); }
 .has-tabs .notice { top: 94px; }
 .has-tabs .home { padding-top: 6rem; }
+
+/* Covers the tabs too; they stay open underneath. */
+.games-frame {
+	position: fixed; top: 48px; left: 0; z-index: 9;
+	width: 100%; height: calc(100% - 48px);
+	border: none; background: #111827;
+}
 
 /* ---------- admin page ---------- */
 .admin { max-width: 960px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }

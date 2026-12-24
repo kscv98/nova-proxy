@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Game Library</title>
+
+  <style>
+    body {
+      margin: 0;
+      padding: 24px;
+      background: #111827;
+      color: white;
+      font-family: Arial, sans-serif;
+    }
+
+    h1 {
+      margin-top: 0;
+    }
+
+    #search {
+      width: 100%;
+      max-width: 500px;
+      padding: 12px;
+      border: 1px solid #374151;
+      border-radius: 8px;
+      background: #1f2937;
+      color: white;
+      font-size: 16px;
+      box-sizing: border-box;
+    }
+
+    #game-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+      gap: 12px;
+      margin: 24px 0;
+    }
+
+    .game-card {
+      padding: 16px;
+      background: #1f2937;
+      border: 1px solid #374151;
+      border-radius: 8px;
+      color: white;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .game-card:hover {
+      background: #374151;
+    }
+
+    .game-card strong {
+      display: block;
+      margin-bottom: 6px;
+    }
+
+    .game-card small {
+      color: #9ca3af;
+    }
+
+    #player-section {
+      margin-top: 30px;
+    }
+
+    #game-frame {
+      width: 100%;
+      height: 650px;
+      border: 1px solid #374151;
+      border-radius: 10px;
+      background: black;
+    }
+
+    #status {
+      color: #9ca3af;
+      margin: 12px 0;
+    }
+
+    #player-controls {
+      display: flex;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    #load-more,
+    #player-controls button {
+      padding: 12px 20px;
+      background: #2563eb;
+      color: white;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+
+    #load-more:disabled,
+    #player-controls button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+  </style>
+</head>
+
+<body>
+
+  <h1>Game Library</h1>
+
+  <input
+    id="search"
+    type="text"
+    placeholder="Search games..."
+  >
+
+  <p id="status">Loading game catalog...</p>
+
+  <div id="game-list"></div>
+
+  <button id="load-more" hidden>Load More</button>
+
+  <section id="player-section">
+    <h2 id="game-title">Select a game</h2>
+
+    <div id="player-controls">
+      <button id="open-window" disabled>Open in window</button>
+      <button id="fullscreen" disabled>Fullscreen</button>
+    </div>
+
+    <!-- No allow-same-origin: a srcdoc iframe would inherit this page's
+         origin, letting third-party games read its storage and DOM. -->
+    <iframe
+      id="game-frame"
+      title="Game player"
+      sandbox="allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock"
+      allowfullscreen
+      referrerpolicy="no-referrer"
+    ></iframe>
+  </section>
+
+  <script>
+    const CDN =
+      "https://cdn.jsdelivr.net/gh/GoatTech-42/NEBULACDN@main";
+
+    const CATALOG_URL = `${CDN}/games.json`;
+
+    const searchInput = document.getElementById("search");
+    const gameList = document.getElementById("game-list");
+    const status = document.getElementById("status");
+    const loadMoreButton = document.getElementById("load-more");
+    const gameFrame = document.getElementById("game-frame");
+    const gameTitle = document.getElementById("game-title");
+    const openWindowButton = document.getElementById("open-window");
+    const fullscreenButton = document.getElementById("fullscreen");
+
+    let games = [];
+    let filteredGames = [];
+    let displayedCount = 0;
+    let currentRequest = 0;
+    let currentHTML = "";
+
+    const PAGE_SIZE = 40;
+
+    // Load the catalog
+    async function loadCatalog() {
+      try {
+        const response = await fetch(CATALOG_URL);
+
+        if (!response.ok) {
+          throw new Error(`Catalog request failed: ${response.status}`);
+        }
+
+        const catalog = await response.json();
+
+        games = catalog.games || [];
+        filteredGames = games;
+
+        renderGames();
+
+      } catch (error) {
+        console.error(error);
+        status.textContent =
+          "Couldn't load the game catalog. Check your connection and try again.";
+      }
+    }
+
+    // Display game cards
+    function renderGames() {
+      gameList.replaceChildren();
+      displayedCount = 0;
+
+      showMoreGames();
+    }
+
+    function showMoreGames() {
+      const nextGames = filteredGames.slice(
+        displayedCount,
+        displayedCount + PAGE_SIZE
+      );
+
+      for (const game of nextGames) {
+        const card = document.createElement("button");
+        card.className = "game-card";
+
+        const name = document.createElement("strong");
+        name.textContent = game.name || game.slug || "Unnamed game";
+
+        const category = document.createElement("small");
+        category.textContent = game.category || "Uncategorized";
+
+        card.append(name, category);
+
+        card.addEventListener("click", () => {
+          playGame(game);
+        });
+
+        gameList.appendChild(card);
+      }
+
+      displayedCount += nextGames.length;
+
+      loadMoreButton.hidden =
+        displayedCount >= filteredGames.length;
+
+      status.textContent =
+        `${filteredGames.length} games found. Showing ${displayedCount}.`;
+    }
+
+    // Search games
+    searchInput.addEventListener("input", () => {
+      const query = searchInput.value.toLowerCase().trim();
+
+      filteredGames = games.filter(game => {
+        const searchableText = [
+          game.name,
+          game.slug,
+          game.category,
+          game.description,
+          ...(game.tags || [])
+        ].join(" ").toLowerCase();
+
+        return searchableText.includes(query);
+      });
+
+      renderGames();
+    });
+
+    // Load more games
+    loadMoreButton.addEventListener("click", showMoreGames);
+
+    // Add a <base> tag so the game's relative paths resolve against the CDN
+    // instead of this page. Leaves games that already have one alone.
+    function addBaseURL(html, url) {
+      if (/<base\s/i.test(html)) return html;
+
+      const baseTag = `<base href="${url}">`;
+
+      // Insert after the first of these that exists. Keeping it after the
+      // doctype matters: content before it triggers quirks mode.
+      const anchors = [
+        /<head(\s[^>]*)?>/i,
+        /<html(\s[^>]*)?>/i,
+        /<!doctype[^>]*>/i
+      ];
+
+      for (const anchor of anchors) {
+        if (anchor.test(html)) {
+          return html.replace(anchor, match => match + baseTag);
+        }
+      }
+
+      return baseTag + html;
+    }
+
+    // Open a game in the iframe.
+    // jsDelivr serves .html files as text/plain, so pointing iframe.src at
+    // them only shows source code. Fetch the text and use srcdoc, which is
+    // always parsed as HTML.
+    async function playGame(game) {
+      if (!game.file || !game.file.startsWith("games/")) {
+        status.textContent = "This game has an invalid file path.";
+        return;
+      }
+
+      const requestId = ++currentRequest;
+      const gameURL = new URL(game.file, CDN + "/");
+      const name = game.name || "game";
+
+      gameTitle.textContent = name;
+      status.textContent = `Loading ${name}...`;
+      gameFrame.srcdoc = ""; // stop the previous game
+      currentHTML = "";
+      openWindowButton.disabled = true;
+      fullscreenButton.disabled = true;
+
+      document.getElementById("player-section").scrollIntoView({
+        behavior: "smooth"
+      });
+
+      try {
+        const response = await fetch(gameURL);
+
+        if (!response.ok) {
+          throw new Error(`Game request failed: ${response.status}`);
+        }
+
+        const html = await response.text();
+
+        // Another game was clicked while this one was downloading
+        if (requestId !== currentRequest) return;
+
+        currentHTML = addBaseURL(html, gameURL.href);
+        gameFrame.srcdoc = currentHTML;
+        openWindowButton.disabled = false;
+        fullscreenButton.disabled = false;
+
+      } catch (error) {
+        if (requestId !== currentRequest) return;
+
+        console.error(error);
+        status.textContent = `Couldn't load ${name}.`;
+      }
+    }
+
+    // Open the current game in its own resizable about:blank window.
+    // about:blank inherits this page's origin, so the game goes in a
+    // sandboxed iframe there rather than being written in directly.
+    openWindowButton.addEventListener("click", () => {
+      const gameWindow = window.open(
+        "about:blank",
+        "_blank",
+        "popup,width=1280,height=720"
+      );
+
+      if (!gameWindow) {
+        status.textContent =
+          "The window was blocked. Allow pop-ups for this page and try again.";
+        return;
+      }
+
+      gameWindow.opener = null;
+
+      const doc = gameWindow.document;
+      doc.title = gameTitle.textContent;
+      doc.body.style.cssText = "margin:0;overflow:hidden;background:black";
+
+      const frame = doc.createElement("iframe");
+      frame.title = "Game player";
+      frame.setAttribute("sandbox", gameFrame.getAttribute("sandbox"));
+      frame.allowFullscreen = true;
+      frame.referrerPolicy = "no-referrer";
+      frame.style.cssText =
+        "display:block;width:100vw;height:100vh;border:0";
+      frame.srcdoc = currentHTML;
+      doc.body.appendChild(frame);
+
+      // Stop the copy on this page so two aren't running at once
+      gameFrame.srcdoc = "";
+      fullscreenButton.disabled = true;
+      status.textContent = "Game opened in a new window.";
+    });
+
+    fullscreenButton.addEventListener("click", async () => {
+      try {
+        await gameFrame.requestFullscreen();
+        gameFrame.focus(); // send key presses to the game
+      } catch (error) {
+        console.error(error);
+        status.textContent = "Fullscreen isn't available here.";
+      }
+    });
+
+    // Fires when the game's document has loaded. This doesn't guarantee
+    // that the game itself started successfully.
+    gameFrame.addEventListener("load", () => {
+      if (gameFrame.srcdoc) {
+        status.textContent = "Game document loaded.";
+      }
+    });
+
+    loadCatalog();
+  </script>
+
+</body>
+</html>

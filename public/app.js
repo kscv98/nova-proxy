@@ -79,7 +79,8 @@ signOutChannel.addEventListener("message", () => location.reload());
 
 async function signOut() {
 	if (!confirm("Log out of Nova? This closes your tabs and logs you out of sites you opened through Nova.")) return;
-	// Close the sites first, so none can save anything while storage is cleared.
+	// Close the games and sites first, so none can save anything while storage is cleared.
+	closeGames();
 	for (const tab of tabs.splice(0)) {
 		stopLoading(tab);
 		tab.iframe.remove();
@@ -247,6 +248,7 @@ function closeTab(tab) {
 }
 
 function switchTo(tab) {
+	closeGames();
 	activeTab = tab;
 	for (const other of tabs) other.iframe.hidden = other !== tab || other.home;
 	$("home").hidden = !tab.home;
@@ -406,6 +408,29 @@ setInterval(showDataLeft, USAGE_EVERY_MS);
 document.addEventListener("visibilitychange", showDataLeft);
 
 // ---------------------------------------------------------------------------
+// 3d. Games
+// ---------------------------------------------------------------------------
+// games.html sits on top of the tabs, so opening it doesn't close any site. It's
+// removed rather than hidden when closed, or a game would keep playing sound.
+// Games come straight from their CDN, so they don't use anyone's daily data.
+let gamesFrame = null;
+
+function closeGames() {
+	gamesFrame?.remove();
+	gamesFrame = null;
+}
+
+function toggleGames() {
+	if (gamesFrame) return closeGames();
+	gamesFrame = Object.assign(document.createElement("iframe"), {
+		className: "games-frame", title: "Games", allow: "autoplay; fullscreen; gamepad", src: "/games.html",
+	});
+	document.body.append(gamesFrame);
+}
+
+document.querySelectorAll("[data-games]").forEach((node) => node.addEventListener("click", toggleGames));
+
+// ---------------------------------------------------------------------------
 // 4. Navigation
 // ---------------------------------------------------------------------------
 // "example.com" -> https://example.com, "how do magnets work" -> search.
@@ -432,6 +457,7 @@ function navigate(input, tab = activeTab) {
 }
 
 function goHome() {
+	closeGames();
 	if (!activeTab) return;
 	stopLoading(activeTab);
 	activeTab.home = true;
@@ -465,7 +491,7 @@ $("bar-form").addEventListener("submit", (e) => {
 	navigate($("bar-input").value);
 });
 $("home-btn").addEventListener("click", goHome);
-$("back-btn").addEventListener("click", () => activeTab?.frame.back());
+$("back-btn").addEventListener("click", () => gamesFrame ? closeGames() : activeTab?.frame.back());
 $("fwd-btn").addEventListener("click", () => activeTab?.frame.forward());
 $("reload-btn").addEventListener("click", () => activeTab?.frame.reload());
 $("new-tab").addEventListener("click", () => openTab());
