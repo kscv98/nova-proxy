@@ -65,6 +65,12 @@ const sockets = new WebSocketServer({ noServer: true });
 function openTunnel(user, req, socket, head) {
 	sockets.handleUpgrade(req, socket, head, async (ws) => {
 		const tunnel = new wisp.ServerConnection(ws, req.url, { wisp_version: req.headers["sec-websocket-protocol"] ? 2 : 1 });
+		// Count every connection to a website for the safety net (not which site).
+		const createStream = tunnel.create_stream.bind(tunnel);
+		tunnel.create_stream = (...args) => {
+			guard.noteSiteConnection();
+			return createStream(...args);
+		};
 		try {
 			await tunnel.setup();
 			guard.watchPing(user, ws, socket);
@@ -102,7 +108,16 @@ fastify.addHook("onSend", async (req, reply) => {
 // --- Access codes ------------------------------------------------------------
 fastify.get("/api/session", async (req, reply) => {
 	reply.header("Cache-Control", "no-store");
-	return { signedIn: settings.openAccess || guard.sessionName(req.raw) !== null };
+	return { signedIn: settings.openAccess || guard.sessionName(req.raw) !== null, openAccess: settings.openAccess };
+});
+
+// Sites opened through Nova keep their logins in the browser under our address, so
+// signing out clears that too. Otherwise the next person here would be signed in to them.
+fastify.delete("/api/session", async (req, reply) => {
+	reply.header("Cache-Control", "no-store")
+		.header("Set-Cookie", guard.signOut(req.raw))
+		.header("Clear-Site-Data", '"storage"');
+	return { signedIn: false };
 });
 
 fastify.post("/api/session", async (req, reply) => {
@@ -134,6 +149,16 @@ fastify.register(async (admin) => {
 	});
 	admin.get("/", async () => guard.overview());
 	admin.delete("/session", async (req) => ({ signedOut: guard.endAdmin(req.raw) }));
+	admin.post("/lockdown", async (req, reply) => {
+		const minutes = req.body?.minutes ?? settings.lockdownMinutes;
+		if (!Number.isInteger(minutes) || minutes < 1 || minutes > 24 * 60) return reply.code(400).send({});
+		return guard.startLockdown({ minutes, reason: "started by the admin", by: "admin" });
+	});
+	admin.delete("/lockdown", async () => ({ ended: guard.endLockdown() }));
+	admin.put("/safety", async (req, reply) => {
+		reply.code(guard.setLockdownAuto(req.body?.auto).status);
+		return {};
+	});
 	admin.post("/keys", async (req, reply) => {
 		const { status, key } = guard.addKey(req.body?.name, req.body?.type);
 		reply.code(status);

@@ -76,6 +76,9 @@ html, body {
 	padding: 0.6rem 0.9rem; outline: none;
 }
 .access-form input:focus { border-color: var(--accent); }
+.safety { margin: 0 0 0.75rem; color: var(--muted); }
+.safety.paused, .safety.off { color: #ffcf6b; font-weight: 600; }
+.safety-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .admin select {
 	font: inherit; color: var(--text); background: var(--bg);
 	border: 1px solid var(--border); border-radius: 8px; padding: 0.45rem 0.6rem;
@@ -119,6 +122,11 @@ html, body {
 	.data-left span { display: none; }
 }
 
+.bar .sign-out { flex: none; font-size: 0.85rem; color: var(--muted); white-space: nowrap; }
+.bar .sign-out:hover { color: var(--text); }
+/* No room on a phone: the home screen has a link instead. */
+@media (max-width: 560px) { .bar .sign-out { display: none; } }
+
 /* A light running along the bottom of the bar while a page loads. */
 .bar.loading::after {
 	content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px;
@@ -140,6 +148,7 @@ html, body {
 	border: 1px solid var(--border); border-radius: 8px; font-size: 0.9rem;
 }
 .notice[hidden] { display: none; }
+.notice.paused { color: #ffcf6b; border-color: #ffcf6b80; }
 
 /* ---------- home ---------- */
 .home {

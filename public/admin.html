@@ -27,6 +27,16 @@
 		<p id="message" class="status" role="status"></p>
 
 		<section>
+			<h2>Safety net</h2>
+			<p id="safety-status" class="safety"></p>
+			<div class="safety-actions">
+				<button id="pause-btn" class="btn danger">Pause everyone for 10 min</button>
+				<button id="resume-btn" class="btn ghost" hidden>End the pause now</button>
+				<button id="auto-btn" class="btn ghost"></button>
+			</div>
+		</section>
+
+		<section>
 			<h2>Keys</h2>
 			<form id="add-form" class="access-form">
 				<input id="add-name" aria-label="Name for the new key" placeholder="Name, like alex" pattern="[A-Za-z0-9_\-]{1,32}" title="Letters, numbers, - and _ (32 at most)" maxlength="32" autocomplete="off" required />

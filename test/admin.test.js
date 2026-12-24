@@ -182,3 +182,84 @@ test("old keys.json files without types still load", (t) => {
 	writeFileSync(join(dir, "keys.json"), JSON.stringify({ keys: [], removed: [], types: [] }));
 	assert.throws(() => createStore(dir), /damaged/);
 });
+
+test("too many site connections pauses everyone but the admin, then it ends", () => {
+	let time = 1_000_000;
+	const guard = make(createStore(), { now: () => time }, { LOCKDOWN_SITES_PER_MIN: "5", LOCKDOWN_MINUTES: "10" });
+	const socket = fakeSocket();
+	guard.track("alice", socket);
+	for (let i = 0; i < 5; i++) guard.noteSiteConnection();
+	assert.equal(guard.lockdownState(), null); // 5 is allowed, more isn't
+	guard.noteSiteConnection();
+	assert.equal(guard.lockdownState().by, "auto");
+	assert.ok(socket.destroyed, "people browsing are disconnected");
+
+	const cookie = withCookie(guard, "alice");
+	assert.equal(guard.checkUpgrade(cookie).status, 503);
+	assert.equal(guard.signIn(request(), "alice-code-123").status, 503);
+	assert.ok(guard.isAdmin(bearer(guard.signIn(request(), ADMIN_KEY).adminToken)), "the admin still gets in");
+	assert.ok(guard.usageFor(cookie).paused);
+
+	time += 10 * 60 * 1000;
+	assert.equal(guard.lockdownState(), null);
+	assert.ok(guard.checkUpgrade(cookie).user, "the same cookie works again afterwards");
+	assert.equal(guard.signIn(request(), "alice-code-123").status, 200);
+	assert.deepEqual(guard.overview().history.slice(0, 2).map((e) => e.type), ["signed-in", "lockdown-ended"]);
+});
+
+test("activity spread over more than a minute doesn't pause anything", () => {
+	let time = 1_000_000;
+	const guard = make(createStore(), { now: () => time }, { LOCKDOWN_SITES_PER_MIN: "5" });
+	for (let i = 0; i < 20; i++) { guard.noteSiteConnection(); time += 15_000; }
+	assert.equal(guard.lockdownState(), null);
+});
+
+test("opening too many tunnels pauses too, including the tunnel that tipped it", () => {
+	const guard = make(createStore(), {}, { LOCKDOWN_TUNNELS_PER_MIN: "2" });
+	const sockets = [fakeSocket(), fakeSocket(), fakeSocket()];
+	sockets.forEach((socket) => guard.track("alice", socket));
+	assert.ok(guard.lockdownState());
+	assert.ok(sockets.every((socket) => socket.destroyed));
+});
+
+test("strangers can't trigger the pause, and it can be switched off", () => {
+	const guard = make(createStore(), {}, { LOCKDOWN_TUNNELS_PER_MIN: "1" });
+	for (let i = 0; i < 50; i++) guard.signIn(request({}), "wrong-guess-here"); // locked out, but no pause
+	for (let i = 0; i < 50; i++) guard.checkUpgrade(request());
+	assert.equal(guard.lockdownState(), null);
+
+	const off = make(createStore(), {}, { LOCKDOWN_AUTO: "false", LOCKDOWN_SITES_PER_MIN: "1" });
+	for (let i = 0; i < 10; i++) off.noteSiteConnection();
+	assert.equal(off.lockdownState(), null);
+	assert.ok(off.startLockdown({ minutes: 1, reason: "test", by: "admin" }), "the button still works when automatic is off");
+});
+
+test("the admin can pause and end the pause by hand", () => {
+	const guard = make();
+	assert.equal(guard.endLockdown(), false);
+	guard.startLockdown({ minutes: 5, reason: "started by the admin", by: "admin" });
+	assert.equal(guard.overview().lockdown.by, "admin");
+	assert.equal(guard.checkUpgrade(withCookie(guard, "alice")).status, 503);
+	assert.equal(guard.endLockdown(), true);
+	assert.ok(guard.checkUpgrade(withCookie(guard, "alice")).user);
+});
+
+test("the admin can switch the automatic pause off and on again", () => {
+	const guard = make(createStore(), {}, { LOCKDOWN_SITES_PER_MIN: "2" });
+	assert.equal(guard.setLockdownAuto("off").status, 400);
+	assert.equal(guard.setLockdownAuto(false).status, 200);
+	for (let i = 0; i < 10; i++) guard.noteSiteConnection();
+	assert.equal(guard.lockdownState(), null);
+	assert.deepEqual([guard.overview().safety.auto, guard.overview().safety.autoFromSettings], [false, true]);
+	assert.equal(guard.overview().history[0].type, "safety-net");
+
+	// Turning it back on starts counting afresh, so earlier activity can't trip it.
+	guard.setLockdownAuto(true);
+	guard.noteSiteConnection();
+	guard.noteSiteConnection();
+	assert.equal(guard.lockdownState(), null);
+	guard.noteSiteConnection();
+	assert.ok(guard.lockdownState());
+	// A restart goes back to what .env says.
+	assert.equal(make(createStore()).overview().safety.auto, true);
+});

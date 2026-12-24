@@ -61,6 +61,7 @@
 			<input id="bar-input" type="text" placeholder="Search or enter a URL" autocomplete="off" spellcheck="false" />
 		</form>
 		<span id="data-left" class="data-left" hidden></span>
+		<button class="sign-out" data-sign-out>Log out</button>
 	</header>
 
 	<!-- Members only: app.js shows this for member keys. -->
@@ -69,6 +70,7 @@
 		<button id="new-tab" class="new-tab" title="New tab" aria-label="New tab">+</button>
 	</nav>
 
+	<p id="paused" class="notice paused" role="alert" hidden></p>
 	<p id="notice" class="notice" role="status" hidden>Still loading. This site may be slow, or may not work through Nova.</p>
 
 	<main id="home" class="home" hidden>
@@ -80,6 +82,7 @@
 		<footer class="foot">
 			<a href="#" id="terms-link">Terms of Use</a> ·
 			<a href="https://github.com/kscv98/nova-proxy" target="_blank" rel="noopener">Source code</a>
+			<span data-sign-out-item>· <a href="#" data-sign-out>Log out</a></span>
 		</footer>
 	</main>
 

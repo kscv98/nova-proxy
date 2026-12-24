@@ -65,6 +65,19 @@ what the server enforces.
 - The history holds the last 1000 events. Ping covers the last 30 minutes and resets on restart.
 - Keys and history are saved in `data/`, or in `DATA_DIR` if you set it. Git ignores that folder.
 
+### Safety net
+
+If signed-in people open more than `LOCKDOWN_TUNNELS_PER_MIN` tunnels (300) or
+`LOCKDOWN_SITES_PER_MIN` connections to websites (6000) in one minute, Nova pauses for
+`LOCKDOWN_MINUTES` (10): everyone browsing is disconnected, and nobody but the admin
+can get in. Keys keep working once it ends. The admin page shows the last minute's
+numbers and has buttons to pause by hand or end a pause early.
+
+Only signed-in activity counts, so strangers can't pause Nova on purpose by spamming it.
+A pause is kept in memory: restarting Nova ends it. The admin page can also switch the
+automatic pause off; that lasts until Nova restarts, so it can't stay off by accident.
+To keep it off, set `LOCKDOWN_AUTO=false` (the pause button still works).
+
 ## Discord status bot
 
 `npm run bot` starts a bot that checks Nova every minute and shows whether it's

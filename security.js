@@ -75,6 +75,11 @@ export function loadSettings(env = process.env) {
 		maxSockets: positiveInt(env, "MAX_SOCKETS", 100),
 		dailyBytes: positiveInt(env, "DAILY_MB_PER_USER", 5000) * 1024 * 1024,
 		memberDailyBytes: positiveInt(env, "MEMBER_DAILY_MB", 10000) * 1024 * 1024,
+		// Safety net: too much activity in a minute pauses Nova for everyone but the admin.
+		lockdownAuto: env.LOCKDOWN_AUTO !== "false",
+		lockdownTunnels: positiveInt(env, "LOCKDOWN_TUNNELS_PER_MIN", 300),
+		lockdownSites: positiveInt(env, "LOCKDOWN_SITES_PER_MIN", 6000),
+		lockdownMinutes: positiveInt(env, "LOCKDOWN_MINUTES", 10),
 	};
 }
 
@@ -126,6 +131,73 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		keys.set(name, { hash, addedAt: null, source: "env" });
 	}
 
+	// --- safety net: pause everyone but the admin ---
+	// Only signed-in activity counts. If strangers' requests counted, anyone
+	// could pause Nova on purpose just by spamming it.
+	const MINUTE_MS = 60 * 1000;
+	function perMinute() {
+		const times = [];
+		const prune = () => { while (times.length && times[0] <= now() - MINUTE_MS) times.shift(); };
+		return {
+			add() { times.push(now()); prune(); return times.length; },
+			count() { prune(); return times.length; },
+			clear() { times.length = 0; },
+		};
+	}
+	const tunnelsLastMinute = perMinute();
+	const sitesLastMinute = perMinute();
+	let lockdown = null; // { startedAt, until, reason, by }
+	// The admin can switch the automatic pause off. That lasts until a restart,
+	// so a forgotten switch can't leave Nova unprotected for good.
+	let autoLockdown = settings.lockdownAuto;
+
+	function setLockdownAuto(on) {
+		if (typeof on !== "boolean") return { status: 400 };
+		if (on === autoLockdown) return { status: 200 };
+		autoLockdown = on;
+		tunnelsLastMinute.clear();
+		sitesLastMinute.clear();
+		log(`[security] automatic pause switched ${on ? "on" : "off"} by the admin`);
+		record("safety-net", { on, by: "admin" });
+		return { status: 200 };
+	}
+
+	function lockdownState() {
+		if (lockdown && lockdown.until <= now()) {
+			lockdown = null;
+			log("[security] pause ended");
+			record("lockdown-ended", { reason: "time" });
+		}
+		return lockdown;
+	}
+
+	function startLockdown({ minutes = settings.lockdownMinutes, reason, by }) {
+		lockdown = { startedAt: now(), until: now() + minutes * MINUTE_MS, reason, by };
+		tunnelsLastMinute.clear();
+		sitesLastMinute.clear();
+		// Only people browsing have tunnels. The admin page doesn't use one.
+		for (const connection of connections) connection.socket.destroy();
+		log(`[security] paused everyone for ${minutes} min: ${reason}`);
+		record("lockdown-started", { reason, by, minutes });
+		return lockdown;
+	}
+
+	function endLockdown() {
+		if (!lockdownState()) return false;
+		lockdown = null;
+		log("[security] pause ended by the admin");
+		record("lockdown-ended", { reason: "admin" });
+		return true;
+	}
+
+	function noteActivity(counter, limit, what) {
+		const count = counter.add(); // counted even when off, for the admin page
+		if (!autoLockdown || lockdownState()) return;
+		if (count > limit) startLockdown({ reason: `over ${limit} ${what} in a minute`, by: "auto" });
+	}
+	// Called for every connection a tunnel opens to a website. Not told which.
+	const noteSiteConnection = () => noteActivity(sitesLastMinute, settings.lockdownSites, "site connections");
+
 	// Visitors without a key (OPEN_ACCESS) are normal.
 	const typeOf = (name) => (store.types[name] === "member" && keys.has(name) ? "member" : "normal");
 	const limitFor = (name) => (typeOf(name) === "member" ? settings.memberDailyBytes : settings.dailyBytes);
@@ -159,6 +231,16 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		return `${COOKIE}=${name}.${expiry}.${sign(name, expiry)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_MS / 1000}${secure ? "; Secure" : ""}`;
 	}
 
+	// Returns a cookie that replaces the session with nothing.
+	function signOut(req) {
+		const name = sessionName(req);
+		if (name) {
+			log(`[security] ${name} signed out`);
+			record("signed-out", { name });
+		}
+		return `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`;
+	}
+
 	// --- sign-in, with a limit on wrong guesses per IP ---
 	const GUESSES = 5;
 	const GUESS_WINDOW_MS = 15 * 60 * 1000;
@@ -190,6 +272,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 			return { status: 401 };
 		}
 		failures.delete(ip);
+		if (lockdownState()) return { status: 503, paused: true }; // their key is fine, just not now
 		log(`[security] ${match} signed in`);
 		record("signed-in", { name: match });
 		return { status: 200, name: match };
@@ -275,6 +358,14 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		const names = new Set([...keys.keys(), ...open.keys()]); // visitors without a key: OPEN_ACCESS
 		return {
 			now: now(),
+			lockdown: lockdownState(),
+			safety: {
+				auto: autoLockdown,
+				autoFromSettings: settings.lockdownAuto,
+				tunnels: { lastMinute: tunnelsLastMinute.count(), limit: settings.lockdownTunnels },
+				sites: { lastMinute: sitesLastMinute.count(), limit: settings.lockdownSites },
+				minutes: settings.lockdownMinutes,
+			},
 			people: [...names].map((name) => ({
 				name,
 				type: typeOf(name),
@@ -347,6 +438,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 
 		const name = settings.openAccess ? null : sessionName(req);
 		if (!settings.openAccess && !name) return { status: 401 };
+		if (lockdownState()) return { status: 503 };
 
 		const user = name ?? `ip:${clientIp(req)}`;
 		if (openTotal >= settings.maxSockets) return { status: 503 };
@@ -364,6 +456,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		const day = new Date(now());
 		return {
 			type: typeOf(user),
+			paused: lockdownState()?.until ?? null,
 			used: bytesToday().get(user) ?? 0,
 			limit: limitFor(user),
 			resetsAt: Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1),
@@ -381,6 +474,8 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		record("connected", { name: user });
 		open.set(user, (open.get(user) ?? 0) + 1);
 		openTotal++;
+		// After it's on the list, so a pause this starts also disconnects it.
+		noteActivity(tunnelsLastMinute, settings.lockdownTunnels, "tunnels");
 
 		const count = () => {
 			const total = socket.bytesRead + socket.bytesWritten;
@@ -416,7 +511,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		});
 	}
 
-	return { sessionName, sessionCookie, signIn, checkUpgrade, usageFor, track, setKeyType, watchPing, isAdmin, endAdmin, addKey, removeKey, overview };
+	return { sessionName, sessionCookie, signIn, signOut, checkUpgrade, usageFor, track, setKeyType, noteSiteConnection, startLockdown, endLockdown, lockdownState, setLockdownAuto, watchPing, isAdmin, endAdmin, addKey, removeKey, overview };
 }
 
 // ---------------------------------------------------------------------------

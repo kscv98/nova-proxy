@@ -98,7 +98,7 @@ test("people see only their own data use, and when it resets", () => {
 	guard.track("alice", socket);
 	socket.emit("close");
 	const alice = guard.usageFor(request({ cookie: cookieFor(guard, "alice") }));
-	assert.deepEqual(alice, { type: "normal", used: 3 * 1024 * 1024, limit: 10 * 1024 * 1024, resetsAt: Date.UTC(2026, 0, 2) });
+	assert.deepEqual(alice, { type: "normal", paused: null, used: 3 * 1024 * 1024, limit: 10 * 1024 * 1024, resetsAt: Date.UTC(2026, 0, 2) });
 	assert.equal(guard.usageFor(request({ cookie: cookieFor(guard, "bob") })).used, 0);
 	assert.equal(guard.usageFor(request()), null);
 	time = Date.UTC(2026, 0, 2, 1);
@@ -109,4 +109,15 @@ test("blocked sites cover subdomains but not lookalikes", () => {
 	const blocked = (host) => parseBlockedSites("bad.com").some((r) => r.test(host));
 	for (const host of ["bad.com", "www.bad.com", "BAD.com", "bad.com."]) assert.ok(blocked(host), host);
 	for (const host of ["notbad.com", "bad.com.evil.net", "badxcom"]) assert.ok(!blocked(host), host);
+});
+
+test("signing out empties the cookie and is noted once", () => {
+	const guard = make();
+	const cookie = guard.signOut(request({ cookie: cookieFor(guard, "alice") }));
+	assert.match(cookie, /^nova_session=;.*Path=\/;.*Max-Age=0/);
+	assert.equal(guard.checkUpgrade(request({ cookie: cookie.split(";")[0] })).status, 401);
+	guard.signOut(request()); // nobody signed in
+	assert.deepEqual(guard.overview().history.map((e) => [e.type, e.name]), [["signed-out", "alice"]]);
+	// The key itself still works.
+	assert.equal(guard.signIn(request(), "alice-code-123").status, 200);
 });

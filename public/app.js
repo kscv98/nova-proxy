@@ -67,8 +67,39 @@ $("terms-link").addEventListener("click", (e) => {
 // server, which refuses the Wisp WebSocket without a valid session cookie.
 async function isSignedIn() {
 	const res = await fetch("/api/session");
-	return (await res.json()).signedIn;
+	const { signedIn, openAccess } = await res.json();
+	// Without keys there is nothing to log out of.
+	if (openAccess) document.querySelectorAll(".sign-out, [data-sign-out-item]").forEach((node) => { node.hidden = true; });
+	return signedIn;
 }
+
+// Tells Nova's other browser tabs, which would stay connected until reloaded.
+const signOutChannel = new BroadcastChannel("nova:signed-out");
+signOutChannel.addEventListener("message", () => location.reload());
+
+async function signOut() {
+	if (!confirm("Log out of Nova? This closes your tabs and logs you out of sites you opened through Nova.")) return;
+	// Close the sites first, so none can save anything while storage is cleared.
+	for (const tab of tabs.splice(0)) {
+		stopLoading(tab);
+		tab.iframe.remove();
+	}
+	activeTab = null;
+	try {
+		const res = await fetch("/api/session", { method: "DELETE" });
+		if (!res.ok) throw new Error(`status ${res.status}`);
+		signOutChannel.postMessage(null);
+		location.reload();
+	} catch {
+		openTab();
+		$("status").textContent = "Couldn't reach Nova, so you're still logged in. Try again.";
+	}
+}
+
+document.querySelectorAll("[data-sign-out]").forEach((node) => node.addEventListener("click", (e) => {
+	e.preventDefault();
+	signOut();
+}));
 
 $("access-form").addEventListener("submit", async (e) => {
 	e.preventDefault();
@@ -94,7 +125,9 @@ $("access-form").addEventListener("submit", async (e) => {
 		}
 		error.textContent = res.status === 429
 			? "Too many wrong codes. Try again in 15 minutes."
-			: "That code isn't right.";
+			: res.status === 503
+				? "Nova is paused for a few minutes. Your code is fine, try again soon."
+				: "That code isn't right.";
 	} catch {
 		error.textContent = "Can't reach the server.";
 	}
@@ -294,7 +327,7 @@ function stopLoading(tab) {
 
 function renderLoading() {
 	$("bar").classList.toggle("loading", Boolean(activeTab?.loading));
-	$("notice").hidden = !activeTab?.slow;
+	$("notice").hidden = !activeTab?.slow || !$("paused").hidden;
 }
 
 // "beforeunload" fires as soon as a link is clicked. Adding the same listener
@@ -333,7 +366,8 @@ async function showDataLeft() {
 	try {
 		const res = await fetch("/api/usage");
 		if (!res.ok) return;
-		const { type, used, limit, resetsAt } = await res.json();
+		const { type, paused, used, limit, resetsAt } = await res.json();
+		showPaused(paused);
 		if (type === "member") allowTabs();
 		const left = Math.max(0, limit - used);
 		const badge = $("data-left");
@@ -348,6 +382,19 @@ async function showDataLeft() {
 	} catch {
 		// Offline for a moment; the next check will catch up.
 	}
+}
+
+// The owner's safety net. Nobody can browse until it ends; check more often
+// meanwhile, so the message goes away soon after.
+let pausedTimer = null;
+function showPaused(until) {
+	clearTimeout(pausedTimer);
+	$("paused").hidden = !until;
+	if (!until) return;
+	tabs.forEach(stopLoading); // nothing can load until the pause ends
+	const time = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+	$("paused").textContent = `Nova is paused for everyone until about ${time}. Your key still works after that.`;
+	pausedTimer = setTimeout(showDataLeft, 15000);
 }
 
 // Also check after a page loads, but not more than every few seconds.

@@ -137,6 +137,53 @@ function remove(name) {
 }
 
 // ---------------------------------------------------------------------------
+// Safety net
+// ---------------------------------------------------------------------------
+let pauseMinutes = 10;
+
+$("pause-btn").addEventListener("click", () => {
+	if (!confirm(`Pause Nova for everyone for ${pauseMinutes} minutes? Everyone browsing is disconnected now. Only you can still get in.`)) return;
+	act(async () => {
+		const { status } = await api("/lockdown", "POST", { minutes: pauseMinutes });
+		if (status !== 200) return "Couldn't pause Nova.";
+	});
+});
+let autoOn = true;
+$("auto-btn").addEventListener("click", () => {
+	if (autoOn && !confirm("Turn off the safety net? Nova won't pause by itself until you turn it back on or restart Nova. The pause button still works.")) return;
+	act(async () => {
+		const { status } = await api("/safety", "PUT", { auto: !autoOn });
+		if (status !== 200) return "Couldn't change the safety net.";
+	});
+});
+$("resume-btn").addEventListener("click", () => act(() => api("/lockdown", "DELETE").then(() => {})));
+
+function drawSafety({ lockdown, safety }) {
+	pauseMinutes = safety.minutes;
+	autoOn = safety.auto;
+	$("auto-btn").textContent = safety.auto ? "Turn off safety net" : "Turn on safety net";
+	$("auto-btn").classList.toggle("primary", !safety.auto);
+	$("auto-btn").classList.toggle("ghost", safety.auto);
+	$("pause-btn").textContent = `Pause everyone for ${safety.minutes} min`;
+	$("pause-btn").hidden = Boolean(lockdown);
+	$("resume-btn").hidden = !lockdown;
+	const status = $("safety-status");
+	status.classList.toggle("paused", Boolean(lockdown));
+	status.classList.remove("off");
+	if (lockdown) {
+		const until = new Date(lockdown.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+		status.textContent = `⏸ Paused until ${until} (${lockdown.by === "auto" ? "automatic, " : ""}${lockdown.reason}). Nobody can browse; only you can get in.`;
+		return;
+	}
+	const last = `Last minute: ${safety.tunnels.lastMinute} tunnels, ${safety.sites.lastMinute} site connections.`;
+	status.textContent = safety.auto
+		? `● Running. ${last} Pauses by itself above ${safety.tunnels.limit} tunnels or ${safety.sites.limit} site connections a minute.`
+		: `● Running, but the safety net is off: Nova won't pause by itself. ${last}` +
+			(safety.autoFromSettings ? " It turns back on when Nova restarts." : " (LOCKDOWN_AUTO=false in .env.)");
+	status.classList.toggle("off", !safety.auto);
+}
+
+// ---------------------------------------------------------------------------
 // Drawing
 // ---------------------------------------------------------------------------
 const TYPE_NAMES = { normal: "Normal", member: "Member" };
@@ -230,18 +277,23 @@ const EVENTS = {
 	"connected": () => "Connected",
 	"disconnected": (e) => `Disconnected after ${duration(e.seconds)}, ${size(e.bytes)}${e.ping === null ? "" : `, average ping ${e.ping} ms`}`,
 	"signed-in": () => "Signed in",
+	"signed-out": () => "Logged out",
 	"admin-signed-in": (e) => `Signed in from ${e.ip}`,
 	"wrong-key": (e) => `Wrong key from ${e.ip}`,
 	"key-added": (e) => `Key added${e.keyType ? ` (${TYPE_NAMES[e.keyType]})` : ""}`,
 	"key-type": (e) => `Changed to ${TYPE_NAMES[e.keyType]}`,
 	"key-removed": () => "Key removed",
 	"daily-limit": () => "Reached the daily data limit",
+	"lockdown-started": (e) => `Paused everyone for ${e.minutes} min (${e.reason})`,
+	"safety-net": (e) => `Turned the safety net ${e.on ? "on" : "off"}`,
+	"lockdown-ended": (e) => e.reason === "admin" ? "Ended the pause" : "Pause ended",
 };
 
 function historyRow(event) {
-	const who = event.name ?? (event.type === "admin-signed-in" ? "Admin" : "Unknown");
+	const who = event.name ?? (event.type === "admin-signed-in" || event.by === "admin" ? "Admin"
+		: event.type.startsWith("lockdown") ? "Safety net" : "Unknown");
 	const row = el("tr", {}, el("td", { className: "muted" }, when(event.at)), el("td", {}, who), el("td", {}, EVENTS[event.type]?.(event) ?? event.type));
-	if (event.type === "wrong-key") row.className = "warn";
+	if (event.type === "wrong-key" || event.type === "lockdown-started" || (event.type === "safety-net" && !event.on)) row.className = "warn";
 	return row;
 }
 
@@ -251,6 +303,7 @@ async function refresh() {
 	const { data } = await api("/");
 	$("login").hidden = true;
 	$("admin").hidden = false;
+	drawSafety(data);
 	const focused = document.activeElement?.dataset?.name;
 	const tag = document.activeElement?.tagName;
 	$("people").replaceChildren(...(data.people.length ? data.people.map((p) => personRow(p, data)) : [emptyRow(6, "No keys yet. Add one above.")]));
