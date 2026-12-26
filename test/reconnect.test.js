@@ -129,3 +129,46 @@ test("a POST is never sent twice because of silence", async () => {
 	assert.equal(await stillWaiting(send("POST")), "waiting");
 	assert.equal(stats.requests, 1);
 });
+
+// A site that sends an almost empty page until it gets the client hints it wants.
+function setupHints({ dest = "document", wants = "Sec-CH-Prefers-Color-Scheme, Sec-CH-Viewport-Width, Sec-CH-UA-Model", retryFails = false } = {}) {
+	globalThis.matchMedia = (query) => ({ matches: query === "(prefers-color-scheme: dark)" });
+	const requests = [];
+	const transport = new ReconnectingTransport(() => ({
+		init: async () => {},
+		request: async (url, method, body, headers) => {
+			requests.push(Object.fromEntries(headers));
+			if (retryFails && requests.length > 1) throw SITE_FAILED;
+			return { status: 200, number: requests.length, headers: [["Critical-CH", wants], ["set-cookie", `n=${requests.length}`]] };
+		},
+	}), { viewport: () => ({ width: 1200.4, height: 700 }) });
+	const send = (method = "GET") => transport.request(new URL("https://example.com"), method, null, [["sec-fetch-dest", dest]], undefined);
+	return { requests, send };
+}
+
+test("a page that asks for client hints is asked for once more, with them", async () => {
+	const { requests, send } = setupHints();
+	const response = await send();
+	assert.equal(response.number, 2);
+	assert.equal(requests.length, 2); // it still asks for more, but we stop here
+	assert.deepEqual(requests[1], {
+		"sec-fetch-dest": "document",
+		"sec-ch-prefers-color-scheme": '"dark"',
+		"sec-ch-viewport-width": "1200",
+	}); // and nothing about the device's model
+	assert.deepEqual(response.headers.filter(([name]) => name === "set-cookie").map(([, value]) => value), ["n=1", "n=2"]);
+});
+
+test("client hints never repeat a POST, a file, or a request we can't answer", async () => {
+	const post = setupHints();
+	await post.send("POST");
+	const image = setupHints({ dest: "image" });
+	await image.send();
+	const unknown = setupHints({ wants: "Sec-CH-UA-Model, constructor" });
+	await unknown.send();
+	assert.deepEqual([post, image, unknown].map(({ requests }) => requests.length), [1, 1, 1]);
+});
+
+test("if asking again fails, the first answer is used", async () => {
+	assert.equal((await setupHints({ retryFails: true }).send()).number, 1);
+});

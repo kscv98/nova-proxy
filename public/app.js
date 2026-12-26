@@ -165,6 +165,10 @@ async function initProxy() {
 		serviceworker: await getServiceWorker(),
 		transport: new ReconnectingTransport(() => new Epoxy({ wisp: wispUrl() }), {
 			sockets: watchSockets(window),
+			viewport: () => {
+				const { width, height } = activeTab?.iframe.getBoundingClientRect() ?? {};
+				return width ? { width, height } : { width: innerWidth, height: innerHeight }; // hidden frames measure 0
+			},
 		}),
 	});
 	await controller.wait();

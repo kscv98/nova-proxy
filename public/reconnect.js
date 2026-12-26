@@ -9,6 +9,8 @@
 // messages vanish and no error ever comes. So when a page request hears nothing
 // for a few seconds, the same request is also sent over a second connection. If
 // that one answers first, it takes over and the silent one is closed.
+//
+// It also answers sites that ask for client hints, see CLIENT_HINTS below.
 
 "use strict";
 
@@ -32,17 +34,47 @@ function watchSockets(scope) {
 	};
 }
 
+// Some sites want to know things like dark mode or the window size before they send
+// a page. They answer with an almost empty page and a "critical-ch" header listing
+// what they want, and expect the browser to ask again with those details. Browsers do
+// that themselves, but not for proxied sites, so without this the page stays blank
+// (play.xbox.com does it). These are true values, and only what's listed is sent.
+// Details that identify the device, such as its exact model, are left out on purpose.
+const mediaChoice = (feature, values, otherwise) =>
+	`"${values.find((value) => matchMedia(`(${feature}: ${value})`).matches) ?? otherwise}"`;
+const CLIENT_HINTS = {
+	"sec-ch-prefers-color-scheme": () => mediaChoice("prefers-color-scheme", ["dark"], "light"),
+	"sec-ch-prefers-contrast": () => mediaChoice("prefers-contrast", ["more", "less", "custom"], "no-preference"),
+	"sec-ch-prefers-reduced-motion": () => mediaChoice("prefers-reduced-motion", ["reduce"], "no-preference"),
+	"sec-ch-prefers-reduced-transparency": () => mediaChoice("prefers-reduced-transparency", ["reduce"], "no-preference"),
+	"sec-ch-forced-colors": () => mediaChoice("forced-colors", ["active"], "none"),
+	"sec-ch-viewport-width": ({ width }) => String(Math.round(width)),
+	"sec-ch-viewport-height": ({ height }) => String(Math.round(height)),
+	"sec-ch-dpr": () => String(devicePixelRatio),
+};
+
+const headerValues = (headers, name) => headers.filter(([key]) => key.toLowerCase() === name).map(([, value]) => value);
+
+// The headers a site says it needs and didn't get, if we have an answer for them.
+function missingHints(requestHeaders, responseHeaders, viewport) {
+	return headerValues(responseHeaders, "critical-ch").join(",").split(",")
+		.map((name) => name.trim().toLowerCase())
+		.filter((name) => Object.hasOwn(CLIENT_HINTS, name) && !headerValues(requestHeaders, name).length)
+		.map((name) => [name, CLIENT_HINTS[name](viewport)]);
+}
+
 class ReconnectingTransport {
 	// Errors meaning the shared socket is gone, not that one site failed.
 	static DROPPED = /MuxTaskEnded|WispCloseReason\(Unknown|WebSocketConnectFailed/;
 	// "Connect" errors happen before the request is sent, so repeating is safe.
 	static NOT_SENT = /legacy::Error\(Connect/;
 
-	constructor(create, { retryDelays = [250, 1000, 3000], silentMs = 5000, sockets = null } = {}) {
+	constructor(create, { retryDelays = [250, 1000, 3000], silentMs = 5000, sockets = null, viewport = () => ({ width: innerWidth, height: innerHeight }) } = {}) {
 		this.create = create; // () => a new, uninitialized transport
 		this.retryDelays = retryDelays;
 		this.silentMs = silentMs;
 		this.sockets = sockets; // from watchSockets()
+		this.viewport = viewport; // () => the size sites are shown at
 		this.spare = null; // { attempt, openedAt, users }, the second connection
 		this.ready = false;
 		this.current = null; // promise of the live transport
@@ -79,6 +111,26 @@ class ReconnectingTransport {
 	}
 
 	async request(remote, method, body, headers, signal) {
+		const response = await this.requestOnce(remote, method, body, headers, signal);
+		// Only pages, and only GET: asking twice for those changes nothing on the site.
+		if (method !== "GET" || !/^(document|iframe)$/.test(headerValues(headers, "sec-fetch-dest")[0])) return response;
+		const hints = missingHints(headers, response.headers, this.viewport());
+		if (!hints.length) return response;
+		// Ask again just once, or a site that always wants more would loop forever.
+		let better;
+		try {
+			better = await this.requestOnce(remote, method, body, [...headers, ...hints], signal);
+		} catch {
+			return response; // whatever we have beats an error
+		}
+		response.body?.cancel?.().catch(() => {});
+		// Keep cookies set by the answer we're throwing away. Newer ones go last and win.
+		const cookies = headerValues(response.headers, "set-cookie").map((value) => ["set-cookie", value]);
+		return { ...better, headers: [...cookies, ...better.headers] };
+	}
+
+	// One request, repeated only if the connection to Nova drops.
+	async requestOnce(remote, method, body, headers, signal) {
 		for (let tries = 0; ; tries++) {
 			const attempt = this.open();
 			try {
