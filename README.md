@@ -127,6 +127,8 @@ browser last saw. New visitors don't get it. The last seen version stays in thei
 online, for how long, and its uptime over 24 hours, 7 days and 30 days. Setup:
 [bot/README.md](bot/README.md).
 
+In a channel you choose, it can also let people make themselves one key each with `/key`.
+
 ## Security
 
 `server.js` limits **where** the tunnel can go; `security.js` limits **who** can

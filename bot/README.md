@@ -11,6 +11,8 @@ It does this in three places: the bot's own status ("Watching Nova: Online"), th
 `/status` command anyone in your server can use, and, if you choose a channel, one
 status message it keeps up to date plus a post whenever Nova goes down or comes back.
 
+It can also let people make their own key, see [below](#let-people-make-their-own-key).
+
 It never shows Nova's address. You decide who gets that.
 
 ## 1. Make the bot on Discord
@@ -53,6 +55,22 @@ npm run bot
 
 It finds the Cloudflare quick tunnel's address by itself, even after the address
 changes. For a permanent address, set `STATUS_PUBLIC_URL=https://your.address`.
+
+## Let people make their own key
+
+1. Make a channel only the people you trust can see. **Everyone who can use it can get a
+   key, and they browse through your internet connection.** Give the bot **View Channel** there.
+2. Right-click it > **Copy Channel ID**, and add it to `.env`:
+   `DISCORD_KEY_CHANNEL_ID=the ID`
+3. Restart **both** Nova and the bot.
+
+People type `/key` in that channel. The answer is visible only to them, and their key is
+named after their username (`a.b` becomes `a-b`). It's a normal key; make it a member on the admin page.
+
+- **One per Discord account**, even if they change their username. Nova keeps the count, not the bot.
+- Remove any key on the admin page. That person can't make another one until you press **Allow**
+  there, so use that if they only lost their key.
+- If a key with their username already exists, the bot tells them to ask you.
 
 ## Good to know
 

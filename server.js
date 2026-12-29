@@ -155,6 +155,15 @@ fastify.post("/api/bugs", { bodyLimit: 16 * 1024 }, async (req, reply) => {
 	return {};
 });
 
+// Only the Discord bot, and only to make one key per person.
+fastify.post("/api/bot/keys", async (req, reply) => {
+	reply.header("Cache-Control", "no-store");
+	if (!guard.isBot(req.raw)) return reply.code(401).send({});
+	const { status, ...answer } = guard.claimKey(req.body ?? {});
+	reply.code(status);
+	return answer;
+});
+
 // --- Admin -------------------------------------------------------------------
 fastify.register(async (admin) => {
 	admin.addHook("onRequest", async (req, reply) => {
@@ -188,6 +197,10 @@ fastify.register(async (admin) => {
 	});
 	admin.patch("/keys/:name", async (req, reply) => {
 		reply.code(guard.setKeyType(req.params.name, req.body?.type, req.body?.days).status);
+		return {};
+	});
+	admin.delete("/claims/:id", async (req, reply) => {
+		reply.code(guard.allowClaim(req.params.id).status);
 		return {};
 	});
 	admin.delete("/keys/:name", async (req, reply) => {

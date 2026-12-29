@@ -170,8 +170,9 @@ function changeType(name, type, days = null) {
 	});
 }
 
-function remove(name) {
-	if (!confirm(`Remove the key for "${name}"? They'll be disconnected right away.`)) return;
+function remove({ name, source }) {
+	const again = source === "discord" ? " They can't make another one in Discord unless you allow it." : "";
+	if (!confirm(`Remove the key for "${name}"? They'll be disconnected right away.${again}`)) return;
 	act(async () => {
 		const { status } = await api("/keys/" + encodeURIComponent(name), "DELETE");
 		if ($("new-key-name").dataset.name === name) hideNewKey();
@@ -245,6 +246,19 @@ function drawFree({ free }) {
 	$("free-status").textContent = !freeOn ? "Off. Everyone needs a key."
 		: `● On${free.pausedUntil ? `, paused until ${when(free.pausedUntil)} (too much activity)` : ""}. ${free.online} online now, ${free.peopleToday} today. ` +
 			`Used ${size(free.bytesToday)} of the ${size(free.totalLimit)} they share; ${size(free.dailyLimit)} each.`;
+}
+
+function drawClaims({ removedClaims }) {
+	$("claims").hidden = !removedClaims.length;
+	$("claim-list").replaceChildren(...removedClaims.map(({ id, name }) => {
+		const button = el("button", { className: "btn ghost" }, `Allow ${name}`);
+		button.dataset.name = id;
+		button.addEventListener("click", () => act(async () => {
+			const { status } = await api("/claims/" + id, "DELETE");
+			if (status !== 200 && status !== 404) return `Couldn't allow ${name}.`;
+		}));
+		return button;
+	}));
 }
 
 function drawBugs({ bugs }) {
@@ -347,12 +361,13 @@ function personRow(person, { now }) {
 		: el("td", { className: "muted" }, person.lastSeen ? `Last seen ${when(person.lastSeen)}` : "Never connected");
 	const name = el("td", {}, el("strong", {}, person.name));
 	if (person.source === "env") name.append(el("div", { className: "muted" }, "from .env"));
+	if (person.source === "discord") name.append(el("div", { className: "muted" }, "made in Discord"));
 	if (person.addedAt) name.append(el("div", { className: "muted" }, `added ${when(person.addedAt)}`));
 	const last = el("td");
 	if (person.source) {
 		const button = el("button", { className: "btn danger", ariaLabel: `Remove ${person.name}` }, "Remove");
 		button.dataset.name = person.name;
-		button.addEventListener("click", () => remove(person.name));
+		button.addEventListener("click", () => remove(person));
 		last.append(button);
 	}
 	return el("tr", {}, name, typeCell(person), status, pingCell(person.pings, now),
@@ -368,7 +383,8 @@ const EVENTS = {
 	"signed-out": () => "Logged out",
 	"admin-signed-in": (e) => `Signed in from ${e.ip}`,
 	"wrong-key": (e) => `Wrong key from ${e.ip}`,
-	"key-added": (e) => `Key added${e.keyType ? ` (${TYPE_NAMES[e.keyType]}${lasts(e)})` : ""}`,
+	"key-added": (e) => `Key added${e.keyType ? ` (${TYPE_NAMES[e.keyType]}${lasts(e)})` : ""}${e.discord ? " in Discord" : ""}`,
+	"claim-allowed": () => "Allowed to make a key in Discord again",
 	"key-type": (e) => `Changed to ${TYPE_NAMES[e.keyType]}${lasts(e)}`,
 	"member-ended": (e) => `Membership ended ${when(e.until)}, now Normal`,
 	"key-removed": () => "Key removed",
@@ -397,6 +413,7 @@ async function refresh() {
 	drawSafety(data);
 	drawFree(data);
 	drawBugs(data);
+	drawClaims(data);
 	const focused = document.activeElement?.dataset?.name;
 	const tag = document.activeElement?.tagName;
 	$("people").replaceChildren(...(data.people.length ? data.people.map((p) => personRow(p, data)) : [emptyRow(6, "No keys yet. Add one above.")]));

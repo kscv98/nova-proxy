@@ -8,6 +8,7 @@
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
+import { botSecret } from "./bot/keys.js";
 import { createStore } from "./store.js";
 
 const COOKIE = "nova_session";
@@ -70,6 +71,8 @@ export function loadSettings(env = process.env) {
 		codes,
 		temporaryCode,
 		adminKey,
+		// Lets the Discord bot make keys, once a channel for that is set.
+		botSecret: env.DISCORD_TOKEN && env.DISCORD_KEY_CHANNEL_ID ? botSecret(env.DISCORD_TOKEN) : null,
 		// Without SESSION_SECRET, restarting the server signs everyone out.
 		secret: env.SESSION_SECRET || randomBytes(32).toString("hex"),
 		realIpHeader: (env.REAL_IP_HEADER || "").toLowerCase(),
@@ -142,7 +145,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 
 	// Everyone who may sign in: name -> { hash, source, addedAt }.
 	const keys = new Map();
-	for (const { name, hash, addedAt } of store.keys) keys.set(name, { hash, addedAt, source: "panel" });
+	for (const { name, hash, addedAt, discordId } of store.keys) keys.set(name, { hash, addedAt, source: discordId ? "discord" : "panel" });
 	for (const [name, code] of settings.codes) {
 		const hash = hashOf(code);
 		if (store.removed.includes(hash)) continue; // removed on the admin page
@@ -396,25 +399,61 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 	}
 
 	// Returns the new key. This is the only time it can be seen.
-	function addKey(name, type = "normal", days = null) {
+	function addKey(name, type = "normal", days = null, discordId = null) {
 		if (typeof name !== "string" || !/^[\w-]{1,32}$/.test(name)) return { status: 400 };
 		if (!KEY_TYPES.includes(type) || !validDays(days)) return { status: 400 };
 		if (keys.has(name)) return { status: 409 };
 		const key = randomBytes(12).toString("base64url");
-		const entry = { name, hash: hashOf(key), addedAt: now() };
+		const entry = { name, hash: hashOf(key), addedAt: now(), ...(discordId && { discordId }) };
 		const until = type === "member" && days ? now() + days * DAY_MS : null;
 		store.keys.push(entry);
 		saveType(name, type, until);
+		if (discordId) store.claims[discordId] = { name, at: now() };
 		try {
 			store.saveKeys();
 		} catch (err) {
 			store.keys.pop();
+			if (discordId) delete store.claims[discordId];
 			saveType(name, "normal");
 			throw err;
 		}
-		keys.set(name, { hash: entry.hash, addedAt: entry.addedAt, source: "panel" });
-		record("key-added", { name, keyType: type, ...(until && { until }) });
+		keys.set(name, { hash: entry.hash, addedAt: entry.addedAt, source: discordId ? "discord" : "panel" });
+		record("key-added", { name, keyType: type, ...(until && { until }), ...(discordId && { discord: true }) });
 		return { status: 201, key };
+	}
+
+	// --- keys people make themselves in Discord ---
+	// One per Discord account, counted by its id: a username can be changed. Removing
+	// the key doesn't give them another go, or removing someone would do nothing.
+	const isBot = (req) => Boolean(settings.botSecret) && safeEqual((req.headers.authorization ?? "").replace(/^Bearer /, ""), settings.botSecret);
+
+	function claimKey({ id, username } = {}) {
+		if (typeof id !== "string" || !/^\d{5,25}$/.test(id) || typeof username !== "string") return { status: 400 };
+		if (Object.hasOwn(store.claims, id)) return { status: 409, reason: "already-made" };
+		const name = username.replaceAll(".", "-"); // Discord allows dots, key names don't
+		// Not "alex-2": a key called alex may well be theirs already, made by the admin.
+		if ([...keys.keys()].some((other) => other.toLowerCase() === name.toLowerCase())) return { status: 409, reason: "name-taken" };
+		return { ...addKey(name, "normal", null, id), name };
+	}
+
+	// People who made a key that was removed since.
+	const removedClaims = () => Object.entries(store.claims)
+		.filter(([id]) => !store.keys.some((entry) => entry.discordId === id))
+		.map(([id, { name }]) => ({ id, name }));
+
+	function allowClaim(id) {
+		const claim = removedClaims().find((entry) => entry.id === id);
+		if (!claim) return { status: 404 };
+		const before = store.claims[id];
+		delete store.claims[id];
+		try {
+			store.saveKeys();
+		} catch (err) {
+			store.claims[id] = before;
+			throw err;
+		}
+		record("claim-allowed", { name: claim.name });
+		return { status: 200 };
 	}
 
 	// Takes effect at once for data. Tabs appear or go the next time they open Nova.
@@ -520,6 +559,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 				sharedAddress: Boolean(req && !settings.realIpHeader && req.headers["cf-connecting-ip"]),
 			},
 			bugs: store.bugs.toReversed(),
+			removedClaims: removedClaims(),
 			people: [...names].map((name) => ({
 				name,
 				type: typeOf(name),
@@ -682,7 +722,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		});
 	}
 
-	return { sessionName, sessionCookie, signIn, signOut, checkUpgrade, usageFor, track, setKeyType, noteSiteConnection, startLockdown, endLockdown, lockdownState, setLockdownAuto, watchPing, isAdmin, endAdmin, addKey, removeKey, overview, setFree, freeOffer, addBug, removeBug };
+	return { sessionName, sessionCookie, signIn, signOut, checkUpgrade, usageFor, track, setKeyType, noteSiteConnection, startLockdown, endLockdown, lockdownState, setLockdownAuto, watchPing, isAdmin, isBot, claimKey, allowClaim, endAdmin, addKey, removeKey, overview, setFree, freeOffer, addBug, removeBug };
 }
 
 // ---------------------------------------------------------------------------

@@ -35,12 +35,16 @@ export function createStore(dir = null) {
 
 	// A damaged keys.json stops the server: guessing could let a removed key back in.
 	// Files from before key types have no "types": everyone in them is normal.
-	const { keys, removed, types = {}, memberUntil = {} } = read("keys.json", { keys: [], removed: [] });
-	if (!Array.isArray(keys) || !Array.isArray(removed) || typeof types !== "object" || Array.isArray(types)) {
+	const { keys, removed, types: savedTypes = {}, memberUntil: savedUntil = {}, claims = {} } = read("keys.json", { keys: [], removed: [] });
+	if (!Array.isArray(keys) || !Array.isArray(removed) || typeof savedTypes !== "object" || Array.isArray(savedTypes)) {
 		throw new Error("keys.json is damaged.");
 	}
 	// Something that isn't a date would never run out.
-	if (!memberUntil || typeof memberUntil !== "object" || !Object.values(memberUntil).every(Number.isFinite)) throw new Error("keys.json is damaged.");
+	if (!savedUntil || typeof savedUntil !== "object" || !Object.values(savedUntil).every(Number.isFinite)) throw new Error("keys.json is damaged.");
+	if (!claims || typeof claims !== "object" || Array.isArray(claims)) throw new Error("keys.json is damaged.");
+	// No built-in properties: people pick their own names, and one could be "constructor".
+	const types = Object.assign(Object.create(null), savedTypes);
+	const memberUntil = Object.assign(Object.create(null), savedUntil);
 
 	let history = [];
 	try {
@@ -87,11 +91,12 @@ export function createStore(dir = null) {
 	};
 
 	return {
-		keys, // [{ name, hash, addedAt }]
+		keys, // [{ name, hash, addedAt, discordId }], discordId only if made in Discord
 		removed, // hashes of .env codes removed on the admin page
 		types, // name -> "member"; anyone not listed is "normal"
 		memberUntil, // name -> when membership ends (ms); members not listed keep it forever
-		saveKeys: () => write("keys.json", { keys, removed, types, memberUntil }),
+		claims, // Discord user id -> { name, at }: who made their one key, kept after it's removed
+		saveKeys: () => write("keys.json", { keys, removed, types, memberUntil, claims }),
 		get history() { return history; },
 		record(event) {
 			history.push(event);

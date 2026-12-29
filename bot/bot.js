@@ -4,7 +4,8 @@
 //   - sets the bot's own status ("Watching Nova: Online")
 //   - edits one status message in DISCORD_STATUS_CHANNEL_ID, if set
 //   - posts there when Nova goes down or comes back
-// Anyone in the server can use /status.
+// Anyone in the server can use /status. In DISCORD_KEY_CHANNEL_ID, if set, people can
+// use /key to make themselves one key.
 //
 // If this computer sleeps or switches off, the bot goes offline with it. The
 // status message then says "Last checked 2 hours ago", so it can't quietly lie.
@@ -12,7 +13,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ActivityType, Client, Events, GatewayIntentBits } from "discord.js";
+import { ActivityType, Client, Events, GatewayIntentBits, MessageFlags } from "discord.js";
+import { requestKey } from "./keys.js";
 import { createMonitor, MINUTE, STATES } from "./monitor.js";
 import { changeMessage, statusEmbed } from "./format.js";
 
@@ -38,8 +40,9 @@ const save = (file, data) => {
 };
 const saved = load(files.bot, {});
 
+const novaUrl = `http://127.0.0.1:${env.PORT || 8080}`;
 const monitor = createMonitor({
-	localUrl: `http://127.0.0.1:${env.PORT || 8080}`,
+	localUrl: novaUrl,
 	publicUrl: env.STATUS_PUBLIC_URL || "auto",
 	timeline: load(files.timeline, []),
 });
@@ -47,12 +50,13 @@ const monitor = createMonitor({
 // --- Discord ---
 const client = new Client({ intents: [GatewayIntentBits.Guilds] }); // reads nothing people write
 
-const command = { name: "status", description: "Is Nova online? Shows its uptime too." };
+const commands = [{ name: "status", description: "Is Nova online? Shows its uptime too." }];
+if (env.DISCORD_KEY_CHANNEL_ID) commands.push({ name: "key", description: "Make your own Nova key. One per person, and only you see it." });
 
-async function registerCommand() {
+async function registerCommands() {
 	// A command for one server appears at once. A global one can take a while.
-	if (env.DISCORD_GUILD_ID) await client.application.commands.set([command], env.DISCORD_GUILD_ID);
-	else await client.application.commands.set([command]);
+	if (env.DISCORD_GUILD_ID) await client.application.commands.set(commands, env.DISCORD_GUILD_ID);
+	else await client.application.commands.set(commands);
 }
 
 let warned = false;
@@ -105,14 +109,30 @@ async function tick() {
 	}
 }
 
+// Who can see the channel decides who can get a key, so it only works in there.
+async function giveKey(interaction) {
+	const flags = MessageFlags.Ephemeral; // only that person sees the answer
+	if (!env.DISCORD_KEY_CHANNEL_ID || interaction.channelId !== env.DISCORD_KEY_CHANNEL_ID) {
+		return interaction.reply({ content: "You can't make a key in this channel.", flags });
+	}
+	// First, so a key is only made once Discord is ready to show it.
+	await interaction.deferReply({ flags });
+	await interaction.editReply(await requestKey({ novaUrl, token: env.DISCORD_TOKEN, user: interaction.user }));
+}
+
 client.on(Events.InteractionCreate, async (interaction) => {
-	if (!interaction.isChatInputCommand() || interaction.commandName !== command.name) return;
-	await interaction.reply({ embeds: [statusEmbed(monitor.summary())] }).catch(() => {});
+	if (!interaction.isChatInputCommand()) return;
+	try {
+		if (interaction.commandName === "status") await interaction.reply({ embeds: [statusEmbed(monitor.summary())] });
+		if (interaction.commandName === "key") await giveKey(interaction);
+	} catch (err) {
+		console.error(`Couldn't answer /${interaction.commandName}:`, err.message);
+	}
 });
 
 client.once(Events.ClientReady, async () => {
 	console.log(`Nova status bot signed in as ${client.user.tag}`);
-	await registerCommand().catch((err) => console.error("Couldn't add /status:", err.message));
+	await registerCommands().catch((err) => console.error("Couldn't add the commands:", err.message));
 	const loop = async () => {
 		try { await tick(); } catch (err) { console.error("Check failed:", err.message); }
 		setTimeout(loop, MINUTE);
