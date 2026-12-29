@@ -64,6 +64,8 @@ Tabs are a convenience shown by the page, not a security boundary: the data limi
 what the server enforces.
 
 - A new key is shown once. Only its hash is saved, so write it down.
+- **Block** disconnects someone at once and tells them their key is blocked. The key is kept, so
+  Unblock lets them straight back in.
 - Removing a key disconnects that person at once. This also works for codes in `ACCESS_CODES`.
 - The history holds the last 1000 events. Ping covers the last 30 minutes and resets on restart.
 - Keys and history are saved in `data/`, or in `DATA_DIR` if you set it. Git ignores that folder.

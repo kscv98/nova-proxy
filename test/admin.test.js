@@ -309,3 +309,36 @@ test("bad membership lengths are refused", () => {
 	}
 	assert.equal(guard.usageFor(withCookie(guard, "alice")).type, "normal");
 });
+
+test("a blocked key can't be used until it's unblocked, even after a restart", (t) => {
+	const dir = tempDir(t);
+	const guard = make(createStore(dir));
+	guard.setKeyType("alice", "member", 14);
+	guard.setFree(true); // being blocked doesn't make someone a free visitor
+	const cookie = withCookie(guard, "alice");
+	const socket = fakeSocket();
+	guard.track("alice", socket);
+
+	assert.equal(guard.setBlocked("alice", true).status, 200);
+	assert.ok(socket.destroyed);
+	for (const g of [guard, make(createStore(dir))]) {
+		assert.equal(g.checkUpgrade(cookie).status, 401);
+		assert.equal(g.usageFor(cookie), null);
+		assert.equal(g.sessionName(cookie), null);
+		assert.ok(g.isBlocked(cookie));
+		assert.deepEqual(g.signIn(request(), "alice-code-123"), { status: 403, blocked: true });
+	}
+	assert.equal(guard.signIn(request(), "wrong-code-123").blocked, undefined); // only with the right key
+
+	assert.equal(guard.setBlocked("alice", false).status, 200);
+	assert.equal(guard.checkUpgrade(cookie).user, "alice");
+	assert.equal(guard.usageFor(cookie).type, "member");
+	assert.equal(guard.setBlocked("nobody", true).status, 404);
+	assert.equal(guard.setBlocked("alice", "yes").status, 400);
+
+	// A new key with a removed person's name isn't blocked.
+	guard.addKey("jo");
+	guard.setBlocked("jo", true);
+	guard.removeKey("jo");
+	assert.equal(guard.signIn(request(), guard.addKey("jo").key).status, 200);
+});

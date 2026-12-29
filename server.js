@@ -111,7 +111,7 @@ fastify.addHook("onSend", async (req, reply) => {
 // --- Access codes ------------------------------------------------------------
 fastify.get("/api/session", async (req, reply) => {
 	reply.header("Cache-Control", "no-store");
-	return { signedIn: settings.openAccess || guard.sessionName(req.raw) !== null, openAccess: settings.openAccess, free: guard.freeOffer() };
+	return { signedIn: settings.openAccess || guard.sessionName(req.raw) !== null, blocked: !settings.openAccess && guard.isBlocked(req.raw), openAccess: settings.openAccess, free: guard.freeOffer() };
 });
 
 // Sites opened through Nova keep their logins in the browser under our address, so
@@ -124,7 +124,7 @@ fastify.delete("/api/session", async (req, reply) => {
 });
 
 fastify.post("/api/session", async (req, reply) => {
-	const { status, name, adminToken } = guard.signIn(req.raw, req.body?.code);
+	const { status, name, adminToken, blocked } = guard.signIn(req.raw, req.body?.code);
 	reply.code(status).header("Cache-Control", "no-store");
 	if (name) {
 		// nginx and tunnels talk plain HTTP to us, so ask the browser's Origin
@@ -132,7 +132,7 @@ fastify.post("/api/session", async (req, reply) => {
 		const secure = (req.headers.origin ?? "").startsWith("https://");
 		reply.header("Set-Cookie", guard.sessionCookie(name, secure));
 	}
-	return { signedIn: Boolean(name), adminToken };
+	return { signedIn: Boolean(name), adminToken, blocked };
 });
 
 // Only ever the asker's own numbers, so it's fine that proxied sites (which share
@@ -140,6 +140,7 @@ fastify.post("/api/session", async (req, reply) => {
 fastify.get("/api/usage", async (req, reply) => {
 	reply.header("Cache-Control", "no-store");
 	const usage = guard.usageFor(req.raw);
+	if (!usage && guard.isBlocked(req.raw)) return reply.code(403).send({ blocked: true });
 	if (!usage) return reply.code(401).send({ error: "Sign in again." });
 	return usage;
 });
@@ -201,6 +202,10 @@ fastify.register(async (admin) => {
 	});
 	admin.delete("/claims/:id", async (req, reply) => {
 		reply.code(guard.allowClaim(req.params.id).status);
+		return {};
+	});
+	admin.put("/keys/:name/blocked", async (req, reply) => {
+		reply.code(guard.setBlocked(req.params.name, req.body?.on).status);
 		return {};
 	});
 	admin.delete("/keys/:name", async (req, reply) => {

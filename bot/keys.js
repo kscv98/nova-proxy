@@ -33,6 +33,7 @@ export async function requestKey({ novaUrl, token, user, fetchFn = fetch }) {
 			"**Save it now.** Only you can see this message, it goes away, and I can't show the key again. " +
 			"You can only make one, and it's just for you: whatever is done with it counts as you.";
 	}
+	if (body?.reason === "blocked") return "🚫 Oh no! Your key is blocked! DM the owner if you think this is a mistake.";
 	if (body?.reason === "already-made") return "You already made a key, and it's one per person. If you lost it, ask the owner.";
 	if (body?.reason === "name-taken") return "There's already a key with your username. If it isn't yours, ask the owner to make you one.";
 	if (status === 401) return "Nova didn't recognize me. The owner needs to restart Nova and the bot so both use the same settings.";

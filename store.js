@@ -35,13 +35,15 @@ export function createStore(dir = null) {
 
 	// A damaged keys.json stops the server: guessing could let a removed key back in.
 	// Files from before key types have no "types": everyone in them is normal.
-	const { keys, removed, types: savedTypes = {}, memberUntil: savedUntil = {}, claims = {} } = read("keys.json", { keys: [], removed: [] });
+	const { keys, removed, types: savedTypes = {}, memberUntil: savedUntil = {}, claims = {}, blocked: savedBlocked = [] } = read("keys.json", { keys: [], removed: [] });
 	if (!Array.isArray(keys) || !Array.isArray(removed) || typeof savedTypes !== "object" || Array.isArray(savedTypes)) {
 		throw new Error("keys.json is damaged.");
 	}
 	// Something that isn't a date would never run out.
 	if (!savedUntil || typeof savedUntil !== "object" || !Object.values(savedUntil).every(Number.isFinite)) throw new Error("keys.json is damaged.");
 	if (!claims || typeof claims !== "object" || Array.isArray(claims)) throw new Error("keys.json is damaged.");
+	if (!Array.isArray(savedBlocked)) throw new Error("keys.json is damaged.");
+	const blocked = new Set(savedBlocked);
 	// No built-in properties: people pick their own names, and one could be "constructor".
 	const types = Object.assign(Object.create(null), savedTypes);
 	const memberUntil = Object.assign(Object.create(null), savedUntil);
@@ -96,7 +98,8 @@ export function createStore(dir = null) {
 		types, // name -> "member"; anyone not listed is "normal"
 		memberUntil, // name -> when membership ends (ms); members not listed keep it forever
 		claims, // Discord user id -> { name, at }: who made their one key, kept after it's removed
-		saveKeys: () => write("keys.json", { keys, removed, types, memberUntil, claims }),
+		blocked, // names whose key exists but may not be used
+		saveKeys: () => write("keys.json", { keys, removed, types, memberUntil, claims, blocked: [...blocked] }),
 		get history() { return history; },
 		record(event) {
 			history.push(event);

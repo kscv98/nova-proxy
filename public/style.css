@@ -462,3 +462,6 @@ html, body {
 .news-list .version:first-child { padding-top: 0; }
 .news-list .version:last-child { border-bottom: none; padding-bottom: 0; }
 .news .btn { text-decoration: none; }
+.blocked { color: #ff8b8b; font-weight: 600; }
+.key-actions { display: flex; flex-direction: column; gap: 0.4rem; }
+.key-actions .btn { padding: 0.35rem 0.75rem; }

@@ -241,6 +241,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 	// Who is asking: a key's name, a free visitor, or null for nobody.
 	function userOf(req) {
 		if (settings.openAccess) return `ip:${clientIp(req)}`;
+		if (isBlocked(req)) return null; // not a free visitor instead
 		return sessionName(req) ?? (store.free.enabled ? freeId(req) : null);
 	}
 
@@ -299,12 +300,15 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 	const sign = (name, expiry) =>
 		createHmac("sha256", settings.secret).update(`${name}.${expiry}.${keys.get(name).hash}`).digest("base64url");
 
-	function sessionName(req) {
+	function cookieName(req) {
 		const [name, expiry, signature, extra] = (readCookie(req.headers.cookie, COOKIE) ?? "").split(".");
 		if (!signature || extra !== undefined || !keys.has(name)) return null;
 		if (!safeEqual(signature, sign(name, expiry))) return null;
 		return Number(expiry) > now() ? name : null;
 	}
+	// A blocked person's cookie stays valid, so unblocking lets them straight back in.
+	const isBlocked = (req) => store.blocked.has(cookieName(req));
+	const sessionName = (req) => (isBlocked(req) ? null : cookieName(req));
 
 	function sessionCookie(name, secure) {
 		const expiry = now() + SESSION_MS;
@@ -315,7 +319,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 
 	// Returns a cookie that replaces the session with nothing.
 	function signOut(req) {
-		const name = sessionName(req);
+		const name = cookieName(req);
 		if (name) {
 			log(`[security] ${name} signed out`);
 			record("signed-out", { name });
@@ -354,6 +358,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 			return { status: 401 };
 		}
 		failures.delete(ip);
+		if (store.blocked.has(match)) return { status: 403, blocked: true };
 		if (lockdownState()) return { status: 503, paused: true }; // their key is fine, just not now
 		log(`[security] ${match} signed in`);
 		record("signed-in", { name: match });
@@ -429,6 +434,8 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 
 	function claimKey({ id, username } = {}) {
 		if (typeof id !== "string" || !/^\d{5,25}$/.test(id) || typeof username !== "string") return { status: 400 };
+		const own = store.keys.find((entry) => entry.discordId === id);
+		if (own && store.blocked.has(own.name)) return { status: 409, reason: "blocked" };
 		if (Object.hasOwn(store.claims, id)) return { status: 409, reason: "already-made" };
 		const name = username.replaceAll(".", "-"); // Discord allows dots, key names don't
 		// Not "alex-2": a key called alex may well be theirs already, made by the admin.
@@ -476,6 +483,23 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		return { status: 200 };
 	}
 
+	// Blocking keeps the key, its type and its end date, and can be undone.
+	function setBlocked(name, on) {
+		if (typeof on !== "boolean") return { status: 400 };
+		if (!keys.has(name)) return { status: 404 };
+		if (store.blocked.has(name) === on) return { status: 200 };
+		if (on) {
+			// Cut them off first, so a failed save can't leave them connected.
+			store.blocked.add(name);
+			for (const connection of [...connections]) if (connection.user === name) connection.socket.destroy();
+		} else {
+			store.blocked.delete(name);
+		}
+		record(on ? "key-blocked" : "key-unblocked", { name });
+		store.saveKeys();
+		return { status: 200 };
+	}
+
 	function removeKey(name) {
 		const key = keys.get(name);
 		if (!key) return { status: 404 };
@@ -486,6 +510,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 
 		const index = store.keys.findIndex((entry) => entry.name === name);
 		if (index >= 0) store.keys.splice(index, 1);
+		store.blocked.delete(name);
 		saveType(name, "normal"); // a new key with this name starts as normal
 		// .env still lists this code, so remember not to accept it after a restart.
 		if (key.source === "env" && !store.removed.includes(key.hash)) store.removed.push(key.hash);
@@ -563,6 +588,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 			people: [...names].map((name) => ({
 				name,
 				type: typeOf(name),
+				blocked: store.blocked.has(name),
 				memberUntil: store.memberUntil[name] ?? null,
 				dailyLimit: limitFor(name),
 				source: keys.get(name)?.source ?? null,
@@ -722,7 +748,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		});
 	}
 
-	return { sessionName, sessionCookie, signIn, signOut, checkUpgrade, usageFor, track, setKeyType, noteSiteConnection, startLockdown, endLockdown, lockdownState, setLockdownAuto, watchPing, isAdmin, isBot, claimKey, allowClaim, endAdmin, addKey, removeKey, overview, setFree, freeOffer, addBug, removeBug };
+	return { sessionName, isBlocked, setBlocked, sessionCookie, signIn, signOut, checkUpgrade, usageFor, track, setKeyType, noteSiteConnection, startLockdown, endLockdown, lockdownState, setLockdownAuto, watchPing, isAdmin, isBot, claimKey, allowClaim, endAdmin, addKey, removeKey, overview, setFree, freeOffer, addBug, removeBug };
 }
 
 // ---------------------------------------------------------------------------

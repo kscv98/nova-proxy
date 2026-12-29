@@ -71,6 +71,7 @@ $("terms-link").addEventListener("click", (e) => {
 const FREE_KEY = "nova:free";
 let freeOffer = null; // { dailyBytes } while the free version is on
 let usingFree = false;
+let blocked = false; // the owner blocked this person's key
 
 $("free-btn").addEventListener("click", () => {
 	localStorage.setItem(FREE_KEY, "yes");
@@ -78,11 +79,14 @@ $("free-btn").addEventListener("click", () => {
 	startApp();
 });
 
+$("blocked-other").addEventListener("click", () => signOut(false));
+
 async function isSignedIn() {
 	const res = await fetch("/api/session");
-	const { signedIn, openAccess, free } = await res.json();
+	const { signedIn, openAccess, free, ...session } = await res.json();
+	blocked = Boolean(session.blocked);
 	freeOffer = free;
-	usingFree = !signedIn && Boolean(free) && localStorage.getItem(FREE_KEY) === "yes";
+	usingFree = !signedIn && !blocked && Boolean(free) && localStorage.getItem(FREE_KEY) === "yes";
 	// Without keys there is nothing to log out of.
 	if (openAccess) document.querySelectorAll(".sign-out, [data-sign-out-item]").forEach((node) => { node.hidden = true; });
 	return signedIn || usingFree;
@@ -153,6 +157,12 @@ $("access-form").addEventListener("submit", async (e) => {
 			$("access-code").value = "";
 			$("access").hidden = true;
 			return startApp();
+		}
+		if (res.status === 403) {
+			$("access-code").value = "";
+			$("access").hidden = true;
+			$("blocked").hidden = false;
+			return;
 		}
 		error.textContent = res.status === 429
 			? "Too many wrong codes. Try again in 15 minutes."
@@ -308,6 +318,7 @@ async function showDataLeft() {
 	lastUsageCheck = Date.now();
 	try {
 		const res = await fetch("/api/usage");
+		if (res.status === 403) return location.reload(); // just blocked: startApp shows the message
 		if (!res.ok) return;
 		const { type, memberUntil, paused, full, used, limit, resetsAt } = await res.json();
 		showPaused(paused);
@@ -446,6 +457,7 @@ $("new-tab").addEventListener("click", () => openTab());
 // ---------------------------------------------------------------------------
 async function startApp() {
 	if (!(await isSignedIn().catch(() => false))) {
+		if (blocked) return void ($("blocked").hidden = false);
 		$("access").hidden = false;
 		$("free").hidden = !freeOffer;
 		$("access-intro").textContent = freeOffer ? "Have a code? Enter it here." : "Nova Proxy is invite-only. Ask the owner for a code.";

@@ -356,7 +356,9 @@ function pingCell(pings, now) {
 }
 
 function personRow(person, { now }) {
-	const status = person.connections
+	const status = person.blocked
+		? el("td", {}, el("span", { className: "blocked" }, "Blocked"))
+		: person.connections
 		? el("td", {}, el("span", { className: "online" }, "● Online"))
 		: el("td", { className: "muted" }, person.lastSeen ? `Last seen ${when(person.lastSeen)}` : "Never connected");
 	const name = el("td", {}, el("strong", {}, person.name));
@@ -368,7 +370,13 @@ function personRow(person, { now }) {
 		const button = el("button", { className: "btn danger", ariaLabel: `Remove ${person.name}` }, "Remove");
 		button.dataset.name = person.name;
 		button.addEventListener("click", () => remove(person));
-		last.append(button);
+		const block = el("button", { className: "btn ghost", ariaLabel: `${person.blocked ? "Unblock" : "Block"} ${person.name}` }, person.blocked ? "Unblock" : "Block");
+		block.dataset.name = person.name;
+		block.addEventListener("click", () => act(async () => {
+			const { status } = await api(`/keys/${encodeURIComponent(person.name)}/blocked`, "PUT", { on: !person.blocked });
+			if (status !== 200) return `Couldn't save that for "${person.name}". It may be undone when Nova restarts.`;
+		}));
+		last.append(el("div", { className: "key-actions" }, block, button));
 	}
 	return el("tr", {}, name, typeCell(person), status, pingCell(person.pings, now),
 		el("td", {}, size(person.bytesToday), el("div", { className: "muted" }, `of ${size(person.dailyLimit)}`)), last);
@@ -387,6 +395,8 @@ const EVENTS = {
 	"claim-allowed": () => "Allowed to make a key in Discord again",
 	"key-type": (e) => `Changed to ${TYPE_NAMES[e.keyType]}${lasts(e)}`,
 	"member-ended": (e) => `Membership ended ${when(e.until)}, now Normal`,
+	"key-blocked": () => "Key blocked",
+	"key-unblocked": () => "Key unblocked",
 	"key-removed": () => "Key removed",
 	"daily-limit": () => "Reached the daily data limit",
 	"lockdown-started": (e) => `Paused everyone for ${e.minutes} min (${e.reason})`,
