@@ -460,8 +460,8 @@ async function startApp() {
 		if (blocked) return void ($("blocked").hidden = false);
 		$("access").hidden = false;
 		$("free").hidden = !freeOffer;
-		$("access-intro").textContent = freeOffer ? "Have a code? Enter it here." : "Nova Proxy is invite-only. Ask the owner for a code.";
-		if (freeOffer) $("free-info").textContent = `${formatBytes(freeOffer.dailyBytes)} a day and games, no code needed. People on the same Wi-Fi share it.`;
+		$("access-intro").hidden = Boolean(freeOffer);
+		if (freeOffer) $("free-info").textContent = `${formatBytes(freeOffer.dailyBytes).replace(".0", "")} a day, shared with your Wi-Fi`;
 		$("access-code").focus();
 		return;
 	}

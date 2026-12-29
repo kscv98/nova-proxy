@@ -291,11 +291,17 @@ function typeCell(person) {
 	menu.dataset.name = person.name;
 	menu.addEventListener("change", () => menu.value === "member" ? askMemberLength(person.name) : changeType(person.name, menu.value));
 	if (person.type !== "member") return el("td", {}, menu, el("div", { className: "muted" }, "No tabs"));
-	const length = el("button", { className: "link", title: "Change how long", ariaLabel: `Change how long ${person.name} is a member` },
-		person.memberUntil ? `Until ${endDate(person.memberUntil)}` : "Forever");
+	const text = person.memberUntil ? `Until ${new Date(person.memberUntil).toLocaleDateString([], { dateStyle: "medium" })}` : "Forever";
+	const pencil = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+	pencil.append(svg("path", { d: "M4 20h4L19 9l-4-4L4 16z" }));
+	const length = el("button", {
+		className: "length-btn",
+		title: person.memberUntil ? `Ends ${endDate(person.memberUntil)}. Click to change.` : "Click to change",
+		ariaLabel: `${text}. Change how long ${person.name} is a member`,
+	}, text, pencil);
 	length.dataset.name = person.name;
 	length.addEventListener("click", () => askMemberLength(person.name));
-	return el("td", {}, menu, el("div", {}, length));
+	return el("td", {}, menu, length);
 }
 
 // ---------------------------------------------------------------------------

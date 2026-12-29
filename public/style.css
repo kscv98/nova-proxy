@@ -363,8 +363,6 @@ html, body {
 .colors input { width: 44px; height: 28px; padding: 0; background: none; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
 
 /* ---------- home screen extras ---------- */
-.free { margin-top: 1rem; }
-.free .btn { color: var(--text); }
 .home-actions { display: flex; gap: 0.6rem; }
 .home .btn.ghost { background: var(--panel); color: var(--text); }
 .home.has-image { background-size: cover; background-position: center; }
@@ -432,7 +430,14 @@ html, body {
 	width: 5.5rem; padding: 0.6rem 0.8rem; font: inherit;
 	color: var(--on-bg); background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
 }
-.link { padding: 0.2rem 0; font: inherit; font-size: 0.85rem; color: var(--accent-2); background: none; border: none; text-decoration: underline; cursor: pointer; }
+/* Plain text until you point at it. */
+.length-btn {
+	display: flex; align-items: center; gap: 0.35rem; margin: 0.3rem 0 0 -0.4rem; padding: 0.15rem 0.4rem;
+	font: inherit; font-size: 0.85rem; white-space: nowrap;
+	color: var(--muted); background: none; border: none; border-radius: 6px; cursor: pointer;
+}
+.length-btn svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; opacity: 0.6; }
+.length-btn:hover, .length-btn:focus-visible { color: var(--text); background: var(--hover); outline: none; }
 /* Room for the name next to the membership length; wraps on a phone. */
 #add-form { width: auto; max-width: none; flex-wrap: wrap; justify-content: flex-start; }
 #add-form #add-name { flex: 0 1 220px; min-width: 150px; }
@@ -465,3 +470,26 @@ html, body {
 .blocked { color: #ff8b8b; font-weight: 600; }
 .key-actions { display: flex; flex-direction: column; gap: 0.4rem; }
 .key-actions .btn { padding: 0.35rem 0.75rem; }
+
+/* ---------- sign-in card ---------- */
+.card {
+	width: min(360px, 100%); padding: 2rem 1.75rem;
+	background: var(--panel); border: 1px solid var(--border); border-radius: 18px; box-shadow: 0 20px 60px #0006;
+}
+.card .title { margin: 0 0 1.5rem; font-size: 2.4rem; }
+.card h2 { margin: 0; font-size: 1.3rem; }
+.card p { margin: 0.75rem 0 1.25rem; line-height: 1.45; text-wrap: balance; }
+.card form { display: grid; gap: 0.7rem; }
+.card input {
+	width: 100%; padding: 0.75rem 1rem; font: inherit; text-align: center;
+	color: var(--on-bg); background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+}
+.card input:focus { outline: none; border-color: var(--accent); }
+.card .btn { width: 100%; padding: 0.75rem 1rem; border-radius: 10px; }
+.card .btn.ghost { color: var(--text); }
+.card .btn.ghost:hover { border-color: var(--accent); }
+.card .card-note { margin: 0.75rem 0 0; color: var(--muted); font-size: 0.85rem; }
+.card .card-error { margin: 0.75rem 0 0; color: #ff8b8b; font-size: 0.9rem; }
+.card .card-error:empty { display: none; }
+.card .or { display: flex; align-items: center; gap: 0.75rem; margin: 1.1rem 0; color: var(--muted); font-size: 0.85rem; }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--border); }

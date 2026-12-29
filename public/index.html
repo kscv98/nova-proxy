@@ -43,23 +43,28 @@
 
 	<!-- Access code: shown after the terms unless already signed in. -->
 	<div id="access" class="declined" hidden>
-		<h2>Enter your access code</h2>
-		<p id="access-intro"></p>
-		<form id="access-form" class="access-form">
-			<input id="access-code" type="password" aria-label="Access code" autocomplete="current-password" required />
-			<button class="btn primary">Unlock</button>
-		</form>
-		<p id="access-error" class="status" role="alert"></p>
-		<div id="free" class="free" hidden>
-			<button id="free-btn" class="btn ghost">Use the free version</button>
-			<p id="free-info" class="status"></p>
+		<div class="card">
+			<h1 class="title">✦ Nova</h1>
+			<form id="access-form">
+				<input id="access-code" type="password" placeholder="Access code" aria-label="Access code" autocomplete="current-password" required />
+				<button class="btn primary">Unlock</button>
+			</form>
+			<p id="access-error" class="card-error" role="alert"></p>
+			<p id="access-intro" class="card-note">Nova is invite-only. Ask the owner for a code.</p>
+			<div id="free" hidden>
+				<p class="or">or</p>
+				<button id="free-btn" class="btn ghost">Use the free version</button>
+				<p id="free-info" class="card-note"></p>
+			</div>
 		</div>
 	</div>
 
 	<div id="blocked" class="declined" role="alert" hidden>
-		<h2>Oh no! Your key is blocked!</h2>
-		<p>DM the owner if you think this is a mistake.</p>
-		<button id="blocked-other" class="btn ghost">Use a different key</button>
+		<div class="card">
+			<h2>Oh no! Your key is blocked!</h2>
+			<p>DM the owner if you think this is a mistake.</p>
+			<button id="blocked-other" class="btn ghost">Use a different key</button>
+		</div>
 	</div>
 
 	<header class="bar" id="bar" hidden>
