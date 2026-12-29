@@ -19,6 +19,8 @@ const PING_EVERY_MS = 15 * 1000;
 const PINGS_KEPT = 120; // per person: 30 minutes
 // Normal keys get the basic allowance. Members get more data and tabs.
 export const KEY_TYPES = ["normal", "member"];
+const MAX_MEMBER_DAYS = 3650;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 // ---------------------------------------------------------------------------
 // Settings (environment variables, see .env.example)
@@ -75,6 +77,13 @@ export function loadSettings(env = process.env) {
 		maxSockets: positiveInt(env, "MAX_SOCKETS", 100),
 		dailyBytes: positiveInt(env, "DAILY_MB_PER_USER", 5000) * 1024 * 1024,
 		memberDailyBytes: positiveInt(env, "MEMBER_DAILY_MB", 10000) * 1024 * 1024,
+		// The free version (switched on from the admin page) needs no key.
+		freeDailyBytes: positiveInt(env, "FREE_DAILY_MB", 1000) * 1024 * 1024, // each
+		freeTotalBytes: positiveInt(env, "FREE_TOTAL_DAILY_MB", 20000) * 1024 * 1024, // all together
+		freeMaxSockets: positiveInt(env, "FREE_MAX_SOCKETS", 40), // all together
+		freeMaxSocketsPerUser: positiveInt(env, "FREE_MAX_SOCKETS_PER_USER", 4),
+		freeTunnels: positiveInt(env, "FREE_TUNNELS_PER_MIN", 100),
+		freeSites: positiveInt(env, "FREE_SITES_PER_MIN", 2000),
 		// Safety net: too much activity in a minute pauses Nova for everyone but the admin.
 		lockdownAuto: env.LOCKDOWN_AUTO !== "false",
 		lockdownTunnels: positiveInt(env, "LOCKDOWN_TUNNELS_PER_MIN", 300),
@@ -115,6 +124,16 @@ function isLoopback(ip = "") {
 	return ip === "::1" || ip.replace("::ffff:", "").startsWith("127.");
 }
 
+// The first half of an IPv6 address: "2001:db8::1" -> "2001:db8:0:0".
+export function ipv6Block(ip) {
+	const [head, tail] = ip.split("%")[0].split("::");
+	const start = head ? head.split(":") : [];
+	const end = tail ? tail.split(":") : [];
+	const gap = tail === undefined ? 0 : 8 - start.length - end.length - (ip.includes(".") ? 1 : 0);
+	return [...start, ...Array(Math.max(0, gap)).fill("0"), ...end].slice(0, 4)
+		.map((part) => part.toLowerCase().replace(/^0+(?=.)/, "")).join(":");
+}
+
 // ---------------------------------------------------------------------------
 // The guard
 // ---------------------------------------------------------------------------
@@ -132,8 +151,9 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 	}
 
 	// --- safety net: pause everyone but the admin ---
-	// Only signed-in activity counts. If strangers' requests counted, anyone
-	// could pause Nova on purpose just by spamming it.
+	// Only activity from people with a key counts. If strangers' requests counted,
+	// anyone could pause Nova on purpose just by spamming it. Free visitors are
+	// strangers too, so they have their own limits, which pause only them.
 	const MINUTE_MS = 60 * 1000;
 	function perMinute() {
 		const times = [];
@@ -196,11 +216,70 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		if (count > limit) startLockdown({ reason: `over ${limit} ${what} in a minute`, by: "auto" });
 	}
 	// Called for every connection a tunnel opens to a website. Not told which.
-	const noteSiteConnection = () => noteActivity(sitesLastMinute, settings.lockdownSites, "site connections");
+	const noteSiteConnection = (user = "") => isFree(user)
+		? noteFreeActivity(freeSitesLastMinute, settings.freeSites, "site connections")
+		: noteActivity(sitesLastMinute, settings.lockdownSites, "site connections");
+
+	// --- free version: no key, a small allowance per network address ---
+	// Counting by address on the server means clearing the browser doesn't reset it.
+	// People on the same Wi-Fi share an address, so they share the allowance too.
+	const freeTunnelsLastMinute = perMinute();
+	const freeSitesLastMinute = perMinute();
+	let freePausedUntil = 0;
+	const isFree = (user) => user.startsWith("free:"); // key names can't contain ":"
+
+	function freeId(req) {
+		let ip = clientIp(req).replace(/^::ffff:(?=\d+\.)/i, "");
+		// One home gets a whole block of IPv6 addresses (a /64), so count the block.
+		if (isIP(ip) === 6) ip = ipv6Block(ip);
+		return "free:" + createHmac("sha256", store.free.secret).update(ip).digest("hex").slice(0, 16);
+	}
+
+	// Who is asking: a key's name, a free visitor, or null for nobody.
+	function userOf(req) {
+		if (settings.openAccess) return `ip:${clientIp(req)}`;
+		return sessionName(req) ?? (store.free.enabled ? freeId(req) : null);
+	}
+
+	const freeBytesToday = () => [...bytesToday()].reduce((sum, [user, bytes]) => sum + (isFree(user) ? bytes : 0), 0);
+	const freeSocketsOpen = () => [...open].reduce((sum, [user, count]) => sum + (isFree(user) ? count : 0), 0);
+
+	function disconnectFree() {
+		for (const connection of [...connections]) if (isFree(connection.user)) connection.socket.destroy();
+	}
+
+	function noteFreeActivity(counter, limit, what) {
+		if (counter.add() <= limit || freePausedUntil > now()) return;
+		freePausedUntil = now() + settings.lockdownMinutes * MINUTE_MS;
+		freeTunnelsLastMinute.clear();
+		freeSitesLastMinute.clear();
+		disconnectFree();
+		log(`[security] paused the free version for ${settings.lockdownMinutes} min: over ${limit} ${what} in a minute`);
+		record("free-paused", { minutes: settings.lockdownMinutes, reason: `over ${limit} ${what} in a minute` });
+	}
+
+	function setFree(on) {
+		if (typeof on !== "boolean") return { status: 400 };
+		if (on === store.free.enabled) return { status: 200 };
+		store.free.enabled = on;
+		if (!on) disconnectFree();
+		freePausedUntil = 0;
+		record("free-switched", { on, by: "admin" });
+		log(`[security] free version switched ${on ? "on" : "off"} by the admin`);
+		store.saveFree();
+		return { status: 200 };
+	}
+
+	// For the sign-in screen.
+	const freeOffer = () => (store.free.enabled && !settings.openAccess ? { dailyBytes: settings.freeDailyBytes } : null);
 
 	// Visitors without a key (OPEN_ACCESS) are normal.
-	const typeOf = (name) => (store.types[name] === "member" && keys.has(name) ? "member" : "normal");
-	const limitFor = (name) => (typeOf(name) === "member" ? settings.memberDailyBytes : settings.dailyBytes);
+	// The end date is checked on every use instead of with a timer, so it still
+	// works after a restart or if the computer was asleep when it passed.
+	const memberEnded = (name) => store.memberUntil[name] <= now(); // false when there's no end date
+	const typeOf = (name) => isFree(name) ? "free"
+		: store.types[name] === "member" && keys.has(name) && !memberEnded(name) ? "member" : "normal";
+	const limitFor = (name) => ({ free: settings.freeDailyBytes, member: settings.memberDailyBytes, normal: settings.dailyBytes })[typeOf(name)];
 
 	// Anyone can send a fake "X-Real-IP" header, so it only counts when you've
 	// said which header your own reverse proxy sets AND the request came from
@@ -296,43 +375,65 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 	const isAdmin = (req) => (admins.get(adminHash(req)) ?? 0) > now();
 	const endAdmin = (req) => admins.delete(adminHash(req));
 
+	// How long someone is a member: a number of days from now, or null for forever.
+	const validDays = (days) => days === null || (Number.isInteger(days) && days >= 1 && days <= MAX_MEMBER_DAYS);
+	const saveType = (name, type, until) => {
+		if (type === "member") store.types[name] = type;
+		else delete store.types[name];
+		if (type === "member" && until) store.memberUntil[name] = until;
+		else delete store.memberUntil[name];
+	};
+
+	// Puts memberships that ran out in the history. They already stopped working.
+	function tidyMembers() {
+		const ended = Object.keys(store.memberUntil).filter(memberEnded);
+		if (!ended.length) return;
+		for (const name of ended) {
+			record("member-ended", { name, until: store.memberUntil[name] });
+			saveType(name, "normal");
+		}
+		try { store.saveKeys(); } catch (err) { log(`[security] can't save ended memberships: ${err.message}`); }
+	}
+
 	// Returns the new key. This is the only time it can be seen.
-	function addKey(name, type = "normal") {
+	function addKey(name, type = "normal", days = null) {
 		if (typeof name !== "string" || !/^[\w-]{1,32}$/.test(name)) return { status: 400 };
-		if (!KEY_TYPES.includes(type)) return { status: 400 };
+		if (!KEY_TYPES.includes(type) || !validDays(days)) return { status: 400 };
 		if (keys.has(name)) return { status: 409 };
 		const key = randomBytes(12).toString("base64url");
 		const entry = { name, hash: hashOf(key), addedAt: now() };
+		const until = type === "member" && days ? now() + days * DAY_MS : null;
 		store.keys.push(entry);
-		if (type === "member") store.types[name] = type;
+		saveType(name, type, until);
 		try {
 			store.saveKeys();
 		} catch (err) {
 			store.keys.pop();
-			delete store.types[name];
+			saveType(name, "normal");
 			throw err;
 		}
 		keys.set(name, { hash: entry.hash, addedAt: entry.addedAt, source: "panel" });
-		record("key-added", { name, keyType: type });
+		record("key-added", { name, keyType: type, ...(until && { until }) });
 		return { status: 201, key };
 	}
 
 	// Takes effect at once for data. Tabs appear or go the next time they open Nova.
-	function setKeyType(name, type) {
+	// A new length counts from now and replaces the old end date.
+	function setKeyType(name, type, days = null) {
 		if (!keys.has(name)) return { status: 404 };
-		if (!KEY_TYPES.includes(type)) return { status: 400 };
-		if (typeOf(name) === type) return { status: 200 };
-		const before = store.types[name];
-		if (type === "member") store.types[name] = type;
-		else delete store.types[name];
+		if (!KEY_TYPES.includes(type) || !validDays(days)) return { status: 400 };
+		tidyMembers();
+		const until = type === "member" && days ? now() + days * DAY_MS : null;
+		const before = { type: typeOf(name), until: store.memberUntil[name] ?? null };
+		if (before.type === type && before.until === until) return { status: 200 };
+		saveType(name, type, until);
 		try {
 			store.saveKeys();
 		} catch (err) {
-			if (before) store.types[name] = before;
-			else delete store.types[name];
+			saveType(name, before.type, before.until);
 			throw err;
 		}
-		record("key-type", { name, keyType: type });
+		record("key-type", { name, keyType: type, ...(until && { until }) });
 		return { status: 200 };
 	}
 
@@ -346,7 +447,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 
 		const index = store.keys.findIndex((entry) => entry.name === name);
 		if (index >= 0) store.keys.splice(index, 1);
-		delete store.types[name]; // a new key with this name starts as normal
+		saveType(name, "normal"); // a new key with this name starts as normal
 		// .env still lists this code, so remember not to accept it after a restart.
 		if (key.source === "env" && !store.removed.includes(key.hash)) store.removed.push(key.hash);
 		record("key-removed", { name });
@@ -354,8 +455,49 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		return { status: 200 };
 	}
 
-	function overview() {
-		const names = new Set([...keys.keys(), ...open.keys()]); // visitors without a key: OPEN_ACCESS
+	// --- bug reports ---
+	const BUGS_KEPT = 200;
+	const FREE_BUGS_KEPT = 100; // strangers can't fill the whole list
+	const BUGS_PER_HOUR = 5;
+	const bugTimes = new Map(); // user -> times of their recent reports
+
+	function addBug(req, { text, page = "" } = {}) {
+		const user = userOf(req);
+		if (!user) return { status: 401 };
+		if (typeof text !== "string" || typeof page !== "string") return { status: 400 };
+		text = text.trim();
+		if (!text || text.length > 2000 || page.length > 500) return { status: 400 };
+
+		const hourAgo = now() - 60 * MINUTE_MS;
+		for (const [key, times] of bugTimes) if (times.at(-1) <= hourAgo) bugTimes.delete(key);
+		const recent = (bugTimes.get(user) ?? []).filter((time) => time > hourAgo);
+		if (recent.length >= BUGS_PER_HOUR) return { status: 429 };
+		const fromFree = store.bugs.filter((bug) => bug.who.startsWith("free:")).length;
+		if (store.bugs.length >= BUGS_KEPT || (isFree(user) && fromFree >= FREE_BUGS_KEPT)) return { status: 507 };
+
+		store.bugs.push({ id: randomBytes(8).toString("hex"), at: now(), who: user, text, page });
+		try {
+			store.saveBugs();
+		} catch (err) {
+			store.bugs.pop();
+			throw err;
+		}
+		bugTimes.set(user, [...recent, now()]);
+		return { status: 201 };
+	}
+
+	function removeBug(id) {
+		const index = store.bugs.findIndex((bug) => bug.id === id);
+		if (index < 0) return { status: 404 };
+		store.bugs.splice(index, 1);
+		store.saveBugs();
+		return { status: 200 };
+	}
+
+	function overview(req) {
+		tidyMembers();
+		// Visitors without a key: OPEN_ACCESS. Free ones are summed up below instead.
+		const names = new Set([...keys.keys(), ...[...open.keys()].filter((name) => !isFree(name))]);
 		return {
 			now: now(),
 			lockdown: lockdownState(),
@@ -366,9 +508,22 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 				sites: { lastMinute: sitesLastMinute.count(), limit: settings.lockdownSites },
 				minutes: settings.lockdownMinutes,
 			},
+			free: {
+				enabled: store.free.enabled,
+				pausedUntil: freePausedUntil > now() ? freePausedUntil : null,
+				online: [...open.keys()].filter(isFree).length,
+				peopleToday: [...bytesToday().keys()].filter(isFree).length,
+				bytesToday: freeBytesToday(),
+				dailyLimit: settings.freeDailyBytes,
+				totalLimit: settings.freeTotalBytes,
+				// Behind Cloudflare without REAL_IP_HEADER, everyone looks like one visitor.
+				sharedAddress: Boolean(req && !settings.realIpHeader && req.headers["cf-connecting-ip"]),
+			},
+			bugs: store.bugs.toReversed(),
 			people: [...names].map((name) => ({
 				name,
 				type: typeOf(name),
+				memberUntil: store.memberUntil[name] ?? null,
 				dailyLimit: limitFor(name),
 				source: keys.get(name)?.source ?? null,
 				addedAt: keys.get(name)?.addedAt ?? null,
@@ -416,7 +571,8 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 	const socketPings = new WeakMap(); // socket -> { total, count }
 	const open = new Map(); // user -> number of open sockets
 	let openTotal = 0;
-	let usage = { day: "", bytes: new Map() };
+	// Free visitors' numbers survive a restart. Everyone else's start again.
+	let usage = { day: store.free.day, bytes: new Map(Object.entries(store.free.bytes)) };
 
 	function bytesToday() {
 		const day = new Date(now()).toISOString().slice(0, 10);
@@ -436,12 +592,15 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		try { originHost = new URL(req.headers.origin).host; } catch {}
 		if (!originHost || originHost !== req.headers.host) return { status: 403 };
 
-		const name = settings.openAccess ? null : sessionName(req);
-		if (!settings.openAccess && !name) return { status: 401 };
+		const user = userOf(req);
+		if (!user) return { status: 401 };
 		if (lockdownState()) return { status: 503 };
-
-		const user = name ?? `ip:${clientIp(req)}`;
 		if (openTotal >= settings.maxSockets) return { status: 503 };
+		if (isFree(user)) {
+			if (freePausedUntil > now()) return { status: 503 };
+			if (freeSocketsOpen() >= settings.freeMaxSockets || freeBytesToday() >= settings.freeTotalBytes) return { status: 503 };
+			if ((open.get(user) ?? 0) >= settings.freeMaxSocketsPerUser) return { status: 429 };
+		}
 		if ((open.get(user) ?? 0) >= settings.maxSocketsPerUser) return { status: 429 };
 		if ((bytesToday().get(user) ?? 0) >= limitFor(user)) return { status: 429 };
 		return { user };
@@ -450,13 +609,16 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 	// How much of today's data a signed-in person has used, for the person
 	// themselves. Days start at midnight UTC, the same as the limit.
 	function usageFor(req) {
-		const name = settings.openAccess ? null : sessionName(req);
-		if (!settings.openAccess && !name) return null;
-		const user = name ?? `ip:${clientIp(req)}`;
+		const user = userOf(req);
+		if (!user) return null;
 		const day = new Date(now());
+		tidyMembers();
 		return {
 			type: typeOf(user),
-			paused: lockdownState()?.until ?? null,
+			...(store.memberUntil[user] && { memberUntil: store.memberUntil[user] }),
+			paused: lockdownState()?.until ?? (isFree(user) && freePausedUntil > now() ? freePausedUntil : null),
+			// Free visitors used up what they share.
+			...(isFree(user) && freeBytesToday() >= settings.freeTotalBytes && { full: true }),
 			used: bytesToday().get(user) ?? 0,
 			limit: limitFor(user),
 			resetsAt: Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1),
@@ -471,20 +633,29 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		const ping = { total: 0, count: 0 };
 		connections.add(connection);
 		socketPings.set(socket, ping);
-		record("connected", { name: user });
+		// Free visitors stay out of the history, or strangers could push everything else out.
+		const free = isFree(user);
+		if (!free) record("connected", { name: user });
 		open.set(user, (open.get(user) ?? 0) + 1);
 		openTotal++;
 		// After it's on the list, so a pause this starts also disconnects it.
-		noteActivity(tunnelsLastMinute, settings.lockdownTunnels, "tunnels");
+		if (free) noteFreeActivity(freeTunnelsLastMinute, settings.freeTunnels, "tunnels");
+		else noteActivity(tunnelsLastMinute, settings.lockdownTunnels, "tunnels");
 
 		const count = () => {
 			const total = socket.bytesRead + socket.bytesWritten;
 			const bytes = bytesToday();
 			bytes.set(user, (bytes.get(user) ?? 0) + total - counted);
 			counted = total;
-			if (bytes.get(user) >= limitFor(user) && !socket.destroyed) {
-				log(`[security] ${user} reached the daily data limit`);
-				record("daily-limit", { name: user });
+			if (free) {
+				store.free.day = usage.day;
+				store.free.bytes = Object.fromEntries([...bytes].filter(([name]) => isFree(name)));
+				store.saveFreeSoon();
+			}
+			const full = free && freeBytesToday() >= settings.freeTotalBytes;
+			if ((full || bytes.get(user) >= limitFor(user)) && !socket.destroyed) {
+				log(`[security] ${user} reached the daily data limit${full ? " shared by all free visitors" : ""}`);
+				if (!free) record("daily-limit", { name: user });
 				socket.destroy();
 			}
 		};
@@ -501,7 +672,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 			else open.delete(user);
 			if (!left && !keys.has(user)) pings.delete(user);
 			// Who, how long, how much. Deliberately not which sites.
-			record("disconnected", {
+			if (!free) record("disconnected", {
 				name: user,
 				seconds: Math.round((now() - startedAt) / 1000),
 				bytes: counted,
@@ -511,7 +682,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		});
 	}
 
-	return { sessionName, sessionCookie, signIn, signOut, checkUpgrade, usageFor, track, setKeyType, noteSiteConnection, startLockdown, endLockdown, lockdownState, setLockdownAuto, watchPing, isAdmin, endAdmin, addKey, removeKey, overview };
+	return { sessionName, sessionCookie, signIn, signOut, checkUpgrade, usageFor, track, setKeyType, noteSiteConnection, startLockdown, endLockdown, lockdownState, setLockdownAuto, watchPing, isAdmin, endAdmin, addKey, removeKey, overview, setFree, freeOffer, addBug, removeBug };
 }
 
 // ---------------------------------------------------------------------------

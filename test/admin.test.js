@@ -263,3 +263,49 @@ test("the admin can switch the automatic pause off and on again", () => {
 	// A restart goes back to what .env says.
 	assert.equal(make(createStore()).overview().safety.auto, true);
 });
+
+test("a membership with an end date turns normal by itself", (t) => {
+	const dir = tempDir(t);
+	let time = Date.UTC(2030, 0, 1);
+	const DAY = 24 * 60 * 60 * 1000;
+	const deps = { now: () => time };
+	const guard = make(createStore(dir), deps);
+	assert.equal(guard.addKey("gus", "member", 14).status, 201);
+	assert.equal(guard.addKey("hal", "member").status, 201); // forever
+	const type = (g, name) => g.overview().people.find((p) => p.name === name).type;
+	const cookieType = (g) => g.usageFor(withCookie(g, "alice"));
+
+	time += 14 * DAY - 1;
+	assert.equal(type(guard, "gus"), "member");
+	assert.equal(guard.setKeyType("alice", "member", 2).status, 200);
+	assert.equal(cookieType(guard).memberUntil, time + 2 * DAY);
+	time += 1;
+	// Ran out while Nova was off.
+	const later = make(createStore(dir), deps);
+	assert.equal(type(later, "gus"), "normal");
+	assert.equal(later.overview().history.filter((e) => e.type === "member-ended").length, 1);
+
+	// Changing the length counts from now; no length means forever.
+	later.setKeyType("alice", "member", 30);
+	assert.equal(cookieType(later).memberUntil, time + 30 * DAY);
+	later.setKeyType("alice", "member");
+	time += 3000 * DAY;
+	assert.equal(cookieType(later).type, "member");
+	assert.equal(type(later, "hal"), "member");
+
+	// Made normal, then a member again: the old end date is gone.
+	later.setKeyType("gus", "member", 1);
+	later.setKeyType("gus", "normal");
+	later.setKeyType("gus", "member");
+	time += 5 * DAY;
+	assert.equal(type(later, "gus"), "member");
+});
+
+test("bad membership lengths are refused", () => {
+	const guard = make();
+	for (const days of [0, -1, 1.5, "14", 3651, NaN, {}]) {
+		assert.equal(guard.addKey("ivy", "member", days).status, 400);
+		assert.equal(guard.setKeyType("alice", "member", days).status, 400);
+	}
+	assert.equal(guard.usageFor(withCookie(guard, "alice")).type, "normal");
+});

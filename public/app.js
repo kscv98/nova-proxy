@@ -7,7 +7,9 @@
 //   3. Create a Scramjet Controller, wired to:
 //        - the service worker (which intercepts /~/sj/... requests), and
 //        - an Epoxy transport (TLS in the browser, tunneled over Wisp).
-//   4. Open a tab: a Frame (a managed iframe) to navigate. Members get more.
+//   4. Open a tab: a Frame (a managed iframe) to navigate, see tabs.js.
+
+// The helpers, menus and bookmarks are in ui.js.
 
 "use strict";
 
@@ -16,7 +18,6 @@ const TERMS_VERSION = "2026-12-16";
 const TERMS_KEY = "nova:termsAccepted";
 
 const SEARCH_URL = "https://duckduckgo.com/?q=%s";
-const $ = (id) => document.getElementById(id);
 
 // ---------------------------------------------------------------------------
 // 1. Terms gate
@@ -65,20 +66,46 @@ $("terms-link").addEventListener("click", (e) => {
 // ---------------------------------------------------------------------------
 // This screen is only the polite front door. The real check happens on the
 // server, which refuses the Wisp WebSocket without a valid session cookie.
+// The free version needs no key. This only remembers that they picked it; the server
+// decides whether it's on, and counts its data by network address.
+const FREE_KEY = "nova:free";
+let freeOffer = null; // { dailyBytes } while the free version is on
+let usingFree = false;
+
+$("free-btn").addEventListener("click", () => {
+	localStorage.setItem(FREE_KEY, "yes");
+	$("access").hidden = true;
+	startApp();
+});
+
 async function isSignedIn() {
 	const res = await fetch("/api/session");
-	const { signedIn, openAccess } = await res.json();
+	const { signedIn, openAccess, free } = await res.json();
+	freeOffer = free;
+	usingFree = !signedIn && Boolean(free) && localStorage.getItem(FREE_KEY) === "yes";
 	// Without keys there is nothing to log out of.
 	if (openAccess) document.querySelectorAll(".sign-out, [data-sign-out-item]").forEach((node) => { node.hidden = true; });
-	return signedIn;
+	return signedIn || usingFree;
 }
 
 // Tells Nova's other browser tabs, which would stay connected until reloaded.
 const signOutChannel = new BroadcastChannel("nova:signed-out");
 signOutChannel.addEventListener("message", () => location.reload());
 
-async function signOut() {
-	if (!confirm("Log out of Nova? This closes your tabs and logs you out of sites you opened through Nova.")) return;
+function askSignOut() {
+	$("sign-out-forget").checked = false;
+	$("sign-out-dialog").showModal();
+}
+$("sign-out-form").addEventListener("submit", (e) => {
+	e.preventDefault();
+	$("sign-out-dialog").close();
+	signOut($("sign-out-forget").checked);
+});
+
+async function signOut(forget) {
+	pinsRestored = false; // closing the tabs below mustn't count as unpinning them
+	split = null;
+	const kept = forget ? [] : KEPT_KEYS.map((key) => [key, localStorage.getItem(key)]).filter(([, value]) => value !== null);
 	// Close the games and sites first, so none can save anything while storage is cleared.
 	closeGames();
 	for (const tab of tabs.splice(0)) {
@@ -89,17 +116,20 @@ async function signOut() {
 	try {
 		const res = await fetch("/api/session", { method: "DELETE" });
 		if (!res.ok) throw new Error(`status ${res.status}`);
+		// The server's answer clears everything we stored, so put these back.
+		for (const [key, value] of kept) try { localStorage.setItem(key, value); } catch {}
 		signOutChannel.postMessage(null);
 		location.reload();
 	} catch {
 		openTab();
+		restorePins();
 		$("status").textContent = "Couldn't reach Nova, so you're still logged in. Try again.";
 	}
 }
 
 document.querySelectorAll("[data-sign-out]").forEach((node) => node.addEventListener("click", (e) => {
 	e.preventDefault();
-	signOut();
+	askSignOut();
 }));
 
 $("access-form").addEventListener("submit", async (e) => {
@@ -173,137 +203,9 @@ async function initProxy() {
 	});
 	await controller.wait();
 	openTab();
+	restorePins();
+	if (embeddedTarget && isWebAddress(embeddedTarget)) navigate(embeddedTarget);
 }
-
-// ---------------------------------------------------------------------------
-// 3a. Tabs
-// ---------------------------------------------------------------------------
-// Every tab is its own iframe and Scramjet frame. Everyone has at least one;
-// members can open more. Only the active tab is shown.
-const MAX_TABS = 10;
-const tabs = [];
-let activeTab = null;
-let tabsAllowed = false;
-
-// Members only. Called when the server says this key is a member key.
-function allowTabs() {
-	if (tabsAllowed) return;
-	tabsAllowed = true;
-	document.body.classList.add("has-tabs");
-	$("tabs").hidden = false;
-	renderTabs();
-}
-
-function openTab(url = null) {
-	if (!controller || tabs.length >= MAX_TABS) return null;
-	const iframe = Object.assign(document.createElement("iframe"), { className: "frame", hidden: true });
-	$("frames").append(iframe);
-	const tab = {
-		iframe,
-		frame: controller.createFrame(iframe),
-		client: null, // Scramjet's half inside the current page
-		home: true, // showing Nova's home screen instead of a site
-		address: "",
-		title: "",
-		loading: false,
-		slow: false,
-		timers: [],
-	};
-	tab.onLeave = () => startLoading(tab);
-	tab.onHashChange = () => { syncAddress(tab); stopLoading(tab); };
-
-	// "pre" runs before the site's own code, "post" once Scramjet knows the
-	// site's address. Both also run for frames inside the site; skip those.
-	const { Tap } = $scramjet;
-	Tap.tap(tab.frame.hooks.init.pre, ({ window: page, isTopLevel }) => {
-		if (isTopLevel) watchPage(tab, page);
-	});
-	Tap.tap(tab.frame.hooks.init.post, ({ client, isTopLevel }) => {
-		if (!isTopLevel) return;
-		tab.client = client;
-		syncAddress(tab);
-	});
-	iframe.addEventListener("load", () => {
-		watchPage(tab, iframe.contentWindow); // pages without hooks, such as images
-		syncAddress(tab);
-		updateTitle(tab);
-		stopLoading(tab);
-		maybeShowDataLeft();
-	});
-
-	tabs.push(tab);
-	switchTo(tab);
-	if (url) navigate(url);
-	return tab;
-}
-
-function closeTab(tab) {
-	const index = tabs.indexOf(tab);
-	if (index < 0) return;
-	stopLoading(tab);
-	tabs.splice(index, 1);
-	tab.iframe.remove();
-	// The controller keeps a list of its frames; let this one go.
-	const frames = controller.frames;
-	if (frames?.includes(tab.frame)) frames.splice(frames.indexOf(tab.frame), 1);
-	if (!tabs.length) return openTab();
-	if (tab === activeTab) switchTo(tabs[Math.min(index, tabs.length - 1)]);
-	else renderTabs();
-}
-
-function switchTo(tab) {
-	closeGames();
-	activeTab = tab;
-	for (const other of tabs) other.iframe.hidden = other !== tab || other.home;
-	$("home").hidden = !tab.home;
-	$("bar-input").value = tab.home ? "" : tab.address;
-	renderLoading();
-	renderTabs();
-	if (tab.home) $("home-input").focus();
-}
-
-function tabLabel(tab) {
-	if (tab.home) return "New tab";
-	if (tab.title) return tab.title;
-	try { return new URL(tab.address).hostname; } catch { return "Loading…"; }
-}
-
-function updateTitle(tab) {
-	try {
-		const title = tab.iframe.contentDocument?.title?.trim() ?? "";
-		if (title === tab.title) return;
-		tab.title = title;
-		renderTabs();
-	} catch {
-		// Not readable right now; keep the old title.
-	}
-}
-
-function renderTabs() {
-	if (!tabsAllowed) return;
-	$("tab-list").replaceChildren(...tabs.map((tab) => {
-		const label = tabLabel(tab);
-		const button = Object.assign(document.createElement("button"), {
-			className: "tab" + (tab === activeTab ? " active" : "") + (tab.loading ? " loading" : ""),
-			title: tab.home ? label : `${label}\n${tab.address}`,
-		});
-		button.setAttribute("role", "tab");
-		button.setAttribute("aria-selected", tab === activeTab);
-		button.append(Object.assign(document.createElement("span"), { className: "tab-title", textContent: label }));
-		const close = Object.assign(document.createElement("span"), { className: "tab-close", textContent: "×", title: "Close tab" });
-		close.setAttribute("aria-label", `Close ${label}`);
-		close.addEventListener("click", (e) => { e.stopPropagation(); closeTab(tab); });
-		button.append(close);
-		button.addEventListener("click", () => switchTo(tab));
-		button.addEventListener("auxclick", (e) => { if (e.button === 1) closeTab(tab); }); // middle click
-		return button;
-	}));
-	$("new-tab").disabled = tabs.length >= MAX_TABS;
-	$("tab-list").querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-}
-
-// Sites change their title as they go (unread counts, video names).
-setInterval(() => { if (tabsAllowed && !document.hidden) tabs.forEach(updateTitle); }, 2000);
 
 // ---------------------------------------------------------------------------
 // 3b. Loading bar
@@ -342,6 +244,7 @@ function watchPage(tab, page) {
 	try {
 		page.addEventListener("beforeunload", tab.onLeave);
 		page.addEventListener("hashchange", tab.onHashChange);
+		page.addEventListener("pointerdown", tab.onTouch, true);
 	} catch {
 		// Not ours to touch, for example a browser error page.
 	}
@@ -366,21 +269,55 @@ function formatBytes(bytes) {
 	return bytes > 0 ? "Under 1 MB" : "0 MB";
 }
 
+const SEEN_KEY = "nova:seen-version";
+const NEWS_SHOWN = 5; // the rest are on the versions page
+// Read before the terms can be accepted, so a first visit isn't mistaken for a return.
+const usedNovaBefore = localStorage.getItem(TERMS_KEY) !== null;
+
+// After an update: everything added since the version this browser last saw.
+function showNews(versions) {
+	if (embeddedTarget !== null) return; // an about:blank window; the main one shows it
+	const current = versions[0].number;
+	const seen = localStorage.getItem(SEEN_KEY);
+	if (seen === current) return;
+	const markSeen = () => { try { localStorage.setItem(SEEN_KEY, current); } catch {} };
+	if (!seen && !usedNovaBefore) return markSeen(); // everything is new to a new visitor
+	const last = versions.findIndex((version) => version.number === seen);
+	const fresh = last < 0 ? [versions[0]] : versions.slice(0, last);
+	$("news").replaceChildren(...fresh.slice(0, NEWS_SHOWN).map((version) => make("article", { className: "version" }, ...describe(version))));
+	// Only once it's closed, so reloading by accident doesn't lose it.
+	$("news-dialog").addEventListener("close", markSeen, { once: true });
+	$("news-dialog").showModal();
+}
+
+async function showVersion() {
+	try {
+		const { versions } = await (await fetch("/api/versions")).json();
+		const [current] = versions;
+		if (!current) return;
+		showNews(versions);
+		$("version-link").textContent = `Version ${current.number}`;
+		$("version-link").hidden = false;
+	} catch {
+		// Not worth an error message.
+	}
+}
+
 async function showDataLeft() {
 	if (document.hidden) return;
 	lastUsageCheck = Date.now();
 	try {
 		const res = await fetch("/api/usage");
 		if (!res.ok) return;
-		const { type, paused, used, limit, resetsAt } = await res.json();
+		const { type, memberUntil, paused, full, used, limit, resetsAt } = await res.json();
 		showPaused(paused);
-		if (type === "member") allowTabs();
-		const left = Math.max(0, limit - used);
+		if (type === "member") { allowTabs(); allowThemes(); }
+		const left = full ? 0 : Math.max(0, limit - used);
 		const badge = $("data-left");
 		// On a phone only the amount fits; the word "left" is dropped by CSS.
 		if (left > 0) badge.replaceChildren(formatBytes(left), Object.assign(document.createElement("span"), { textContent: " left" }));
 		else badge.textContent = "No data left";
-		badge.title = (type === "member" ? "Member. " : "") + `Used ${formatBytes(used)} of ${formatBytes(limit)} today. ` +
+		badge.title = (full ? "Today's shared free data is used up. " : { member: memberUntil ? `Member until ${new Date(memberUntil).toLocaleDateString([], { dateStyle: "medium" })}. ` : "Member. ", free: "Free version. " }[type] ?? "") + `Used ${formatBytes(used)} of ${formatBytes(limit)} today. ` +
 			`Resets at ${new Date(resetsAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
 		badge.classList.toggle("low", left > 0 && left < limit * 0.1);
 		badge.classList.toggle("empty", left === 0);
@@ -399,7 +336,9 @@ function showPaused(until) {
 	if (!until) return;
 	tabs.forEach(stopLoading); // nothing can load until the pause ends
 	const time = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-	$("paused").textContent = `Nova is paused for everyone until about ${time}. Your key still works after that.`;
+	$("paused").textContent = usingFree
+		? `The free version is paused until about ${time}.`
+		: `Nova is paused for everyone until about ${time}. Your key still works after that.`;
 	pausedTimer = setTimeout(showDataLeft, 15000);
 }
 
@@ -427,7 +366,7 @@ function closeGames() {
 function toggleGames() {
 	if (gamesFrame) return closeGames();
 	gamesFrame = Object.assign(document.createElement("iframe"), {
-		className: "games-frame", title: "Games", allow: "autoplay; fullscreen; gamepad", src: "/games.html",
+		className: "games-frame", title: "Games", allow: "autoplay; fullscreen; gamepad", src: usingFree ? "/free-games.html" : "/games.html",
 	});
 	document.body.append(gamesFrame);
 }
@@ -452,10 +391,12 @@ function toUrl(input) {
 function navigate(input, tab = activeTab) {
 	const url = toUrl(input);
 	if (!url || !tab) return;
-	tab.home = false;
+	tab.home = tab.asleep = false;
 	tab.address = url;
 	tab.title = "";
+	tab.icon = "";
 	if (tab === activeTab) switchTo(tab);
+	else layout();
 	startLoading(tab);
 	tab.frame.go(url);
 }
@@ -478,7 +419,7 @@ function syncAddress(tab) {
 		tab.address = tab.client?.global === page
 			? tab.client.url.href
 			: decodeURIComponent(page.location.pathname.slice(tab.frame.prefix.length));
-		if (tab === activeTab) $("bar-input").value = tab.address;
+		if (tab === activeTab) { $("bar-input").value = tab.address; renderStar(); }
 		renderTabs();
 	} catch {
 		// Cross-origin or not yet loaded; leave the bar alone.
@@ -506,10 +447,15 @@ $("new-tab").addEventListener("click", () => openTab());
 async function startApp() {
 	if (!(await isSignedIn().catch(() => false))) {
 		$("access").hidden = false;
+		$("free").hidden = !freeOffer;
+		$("access-intro").textContent = freeOffer ? "Have a code? Enter it here." : "Nova Proxy is invite-only. Ask the owner for a code.";
+		if (freeOffer) $("free-info").textContent = `${formatBytes(freeOffer.dailyBytes)} a day and games, no code needed. People on the same Wi-Fi share it.`;
 		$("access-code").focus();
 		return;
 	}
 	$("bar").hidden = false;
+	renderBookmarks();
+	showVersion();
 	showDataLeft();
 	$("home").hidden = false;
 	$("home-input").focus();

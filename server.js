@@ -19,6 +19,7 @@ import { scramjetPath } from "@mercuryworkshop/scramjet/path";
 import { controllerPath } from "@mercuryworkshop/scramjet-controller/path";
 import { createGuard, loadSettings, parseBlockedSites, ADMIN_PAGE_POLICY, PLAY_PAGE_POLICY, SECURITY_HEADERS } from "./security.js";
 import { createStore } from "./store.js";
+import { readVersions } from "./versions.js";
 
 // Optional settings file, see .env.example. Real environment variables win.
 const envFile = fileURLToPath(new URL("./.env", import.meta.url));
@@ -27,6 +28,8 @@ if (existsSync(envFile)) process.loadEnvFile(envFile);
 const settings = loadSettings();
 const store = createStore(process.env.DATA_DIR || fileURLToPath(new URL("./data/", import.meta.url)));
 const guard = createGuard(settings, { store });
+// Read once: a new version only runs after a restart.
+const versions = await readVersions(fileURLToPath(new URL(".", import.meta.url)));
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || "0.0.0.0";
@@ -68,7 +71,7 @@ function openTunnel(user, req, socket, head) {
 		// Count every connection to a website for the safety net (not which site).
 		const createStream = tunnel.create_stream.bind(tunnel);
 		tunnel.create_stream = (...args) => {
-			guard.noteSiteConnection();
+			guard.noteSiteConnection(user);
 			return createStream(...args);
 		};
 		try {
@@ -108,7 +111,7 @@ fastify.addHook("onSend", async (req, reply) => {
 // --- Access codes ------------------------------------------------------------
 fastify.get("/api/session", async (req, reply) => {
 	reply.header("Cache-Control", "no-store");
-	return { signedIn: settings.openAccess || guard.sessionName(req.raw) !== null, openAccess: settings.openAccess };
+	return { signedIn: settings.openAccess || guard.sessionName(req.raw) !== null, openAccess: settings.openAccess, free: guard.freeOffer() };
 });
 
 // Sites opened through Nova keep their logins in the browser under our address, so
@@ -141,13 +144,24 @@ fastify.get("/api/usage", async (req, reply) => {
 	return usage;
 });
 
+// Public, like the source code it describes.
+fastify.get("/api/versions", async (req, reply) => {
+	reply.header("Cache-Control", "no-store");
+	return { versions };
+});
+
+fastify.post("/api/bugs", { bodyLimit: 16 * 1024 }, async (req, reply) => {
+	reply.code(guard.addBug(req.raw, req.body ?? {}).status).header("Cache-Control", "no-store");
+	return {};
+});
+
 // --- Admin -------------------------------------------------------------------
 fastify.register(async (admin) => {
 	admin.addHook("onRequest", async (req, reply) => {
 		reply.header("Cache-Control", "no-store");
 		if (!guard.isAdmin(req.raw)) return reply.code(401).send({ error: "Sign in again." });
 	});
-	admin.get("/", async () => guard.overview());
+	admin.get("/", async (req) => guard.overview(req.raw));
 	admin.delete("/session", async (req) => ({ signedOut: guard.endAdmin(req.raw) }));
 	admin.post("/lockdown", async (req, reply) => {
 		const minutes = req.body?.minutes ?? settings.lockdownMinutes;
@@ -159,13 +173,21 @@ fastify.register(async (admin) => {
 		reply.code(guard.setLockdownAuto(req.body?.auto).status);
 		return {};
 	});
+	admin.put("/free", async (req, reply) => {
+		reply.code(guard.setFree(req.body?.on).status);
+		return {};
+	});
+	admin.delete("/bugs/:id", async (req, reply) => {
+		reply.code(guard.removeBug(req.params.id).status);
+		return {};
+	});
 	admin.post("/keys", async (req, reply) => {
-		const { status, key } = guard.addKey(req.body?.name, req.body?.type);
+		const { status, key } = guard.addKey(req.body?.name, req.body?.type, req.body?.days);
 		reply.code(status);
 		return { key };
 	});
 	admin.patch("/keys/:name", async (req, reply) => {
-		reply.code(guard.setKeyType(req.params.name, req.body?.type).status);
+		reply.code(guard.setKeyType(req.params.name, req.body?.type, req.body?.days).status);
 		return {};
 	});
 	admin.delete("/keys/:name", async (req, reply) => {

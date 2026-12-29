@@ -1,4 +1,4 @@
-// Nova Proxy - the games shown in games.html
+// Nova Proxy - the games shown in free-games.html
 //
 // Only add games whose author released them under an open-source licence. Most
 // "unblocked games" collections are copies of commercial games.

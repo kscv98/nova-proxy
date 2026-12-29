@@ -48,7 +48,7 @@ recent history. The admin key can't browse: make yourself a member key for that.
 
 There are three kinds of key:
 
-| Type | Daily data | Tabs | Made with |
+| Type | Daily data | Tabs and themes | Made with |
 |---|---|---|---|
 | Admin | Can't browse | | `ADMIN_KEY` in `.env` |
 | Normal | `DAILY_MB_PER_USER` (5000 MB) | No | The admin page (the default), or `ACCESS_CODES` |
@@ -57,6 +57,9 @@ There are three kinds of key:
 Change a key's type on the admin page at any time, including codes from `ACCESS_CODES`.
 The new data limit applies at once. Tabs appear within 30 seconds of becoming a member, and go
 the next time that person opens Nova after becoming normal, so no open page is closed under them.
+Membership can last a number of days, weeks or months (30 days each), or forever. You choose when
+you make someone a member, and can change it by clicking the end date. When it runs out the key
+becomes normal by itself; the person keeps the same code.
 Tabs are a convenience shown by the page, not a security boundary: the data limit is
 what the server enforces.
 
@@ -64,6 +67,27 @@ what the server enforces.
 - Removing a key disconnects that person at once. This also works for codes in `ACCESS_CODES`.
 - The history holds the last 1000 events. Ping covers the last 30 minutes and resets on restart.
 - Keys and history are saved in `data/`, or in `DATA_DIR` if you set it. Git ignores that folder.
+
+### Free version
+
+Off until you switch it on from the admin page. Visitors then get a "Use the free version"
+button: no key, `FREE_DAILY_MB` (1000 MB) a day, and the open-source games in
+`free-games.html`. No tabs or themes.
+
+- **Usage is counted on the server, by network address**, and saved in `data/free.json`, so
+  clearing the browser or restarting Nova doesn't reset it. Everyone on the same Wi-Fi shares
+  one allowance. Someone who changes network or uses a VPN gets a new one.
+- Addresses are saved as keyed hashes, not as they are.
+- **Behind a tunnel, set `REAL_IP_HEADER`** (`cf-connecting-ip` for Cloudflare). Without it every
+  visitor looks the same and they all share one allowance.
+- All free visitors together get `FREE_TOTAL_DAILY_MB` (20000 MB), and have their own connection
+  limits and pause, so they can't use up what people with keys need.
+- **Strangers browse from your IP address** while it's on. Leave it off if that's not OK.
+
+### Bug reports
+
+"Report a bug" on the home screen sends a message to the admin page. It includes the page's
+address only if the person ticks the box. Up to 5 an hour each, 200 kept.
 
 ### Safety net
 
@@ -77,6 +101,25 @@ Only signed-in activity counts, so strangers can't pause Nova on purpose by spam
 A pause is kept in memory: restarting Nova ends it. The admin page can also switch the
 automatic pause off; that lasts until Nova restarts, so it can't stay off by accident.
 To keep it off, set `LOCKDOWN_AUTO=false` (the pause button still works).
+
+## Tabs, bookmarks and themes
+
+Members can right-click a tab to duplicate it, pin it, split the view, group it, open it in an
+`about:blank` window, or close the tabs to its right. Pinned tabs come back next time and load
+when clicked. Members also get **Customize** on the home screen for colors and a background picture.
+
+Bookmarks (the star) are for everyone. Bookmarks, pinned tabs and themes stay in that browser
+and are never sent to Nova. Logging out keeps them unless the person ticks the box to delete them.
+
+## Versions
+
+`/versions.html` lists every version, with the one that's running at the top. Each commit is a
+version (1.0, 1.1 ... 1.9, 2.0), read from git when Nova starts: the title is the first line of the commit message and the
+notes are the rest, so **write commit messages for the people who use Nova**. A copy
+downloaded without git has no list.
+
+After an update, people see a "What's new" popup once, with everything added since the version their
+browser last saw. New visitors don't get it. The last seen version stays in their browser.
 
 ## Discord status bot
 
@@ -117,12 +160,17 @@ ping, not which sites. Wrong codes are recorded with the IP address.
 | --- | --- |
 | `server.js` | Fastify static server + Wisp endpoint, with LAN/loopback blocked |
 | `security.js` | Access codes, sessions, limits, response headers |
-| `store.js` | Saves keys and history to `data/` |
+| `versions.js`, `public/versions.html`, `public/versions.js`, `public/version-notes.js` | Version list, from the git history |
+| `store.js` | Saves keys, history, free usage and bug reports to `data/` |
 | `bot/` | Discord status bot |
 | `test/` | Security and reconnect tests |
 | `tools/check.mjs` | Self-check for when sites won't load |
 | `public/index.html` | UI shell, terms gate and access code screen |
 | `public/app.js` | Terms logic, SW registration, controller, navigation |
+| `public/ui.js` | Menus, bookmarks, themes, bug reports |
+| `public/tabs.js` | Tabs: split view, pins, groups, right-click menu |
+| `public/games.html` | Games for people with a key |
+| `public/free-games.html`, `public/games-list.js`, `public/play.html`, `public/play.js` | Open-source games for the free version |
 | `public/admin.html`, `public/admin.js` | Admin page |
 | `public/reconnect.js` | Reopens the Wisp connection when it drops |
 | `public/sw.js` | Service worker that routes proxy requests |

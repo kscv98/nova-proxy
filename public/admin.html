@@ -37,6 +37,18 @@
 		</section>
 
 		<section>
+			<h2>Free version</h2>
+			<p id="free-status" class="safety"></p>
+			<p id="free-warning" class="safety off" hidden>Everyone on your public address shares one free allowance right now, because Nova can't tell visitors apart. Add REAL_IP_HEADER=cf-connecting-ip to .env and restart Nova.</p>
+			<div class="safety-actions"><button id="free-btn" class="btn ghost"></button></div>
+		</section>
+
+		<section>
+			<h2>Bug reports <span id="bug-count" class="muted"></span></h2>
+			<div id="bugs" class="bugs"></div>
+		</section>
+
+		<section>
 			<h2>Keys</h2>
 			<form id="add-form" class="access-form">
 				<input id="add-name" aria-label="Name for the new key" placeholder="Name, like alex" pattern="[A-Za-z0-9_\-]{1,32}" title="Letters, numbers, - and _ (32 at most)" maxlength="32" autocomplete="off" required />
@@ -44,6 +56,15 @@
 					<option value="normal">Normal</option>
 					<option value="member">Member</option>
 				</select>
+				<span id="add-length" class="length" hidden>for
+					<input id="add-amount" class="amount" type="number" min="1" max="3650" step="1" value="2" aria-label="How long" required />
+					<select id="add-unit" aria-label="Days, weeks, months or forever">
+						<option value="1">days</option>
+						<option value="7" selected>weeks</option>
+						<option value="30">months</option>
+						<option value="0">Forever</option>
+					</select>
+				</span>
 				<button class="btn primary">Add key</button>
 			</form>
 			<div id="new-key" class="new-key" hidden>
@@ -70,6 +91,23 @@
 			</div>
 		</section>
 	</main>
+
+	<dialog id="member-dialog" class="dialog">
+		<form id="member-form">
+			<h2 id="member-title"></h2>
+			<p class="length">Member for
+				<input id="member-amount" class="amount" type="number" min="1" max="3650" step="1" value="2" aria-label="How long" required />
+				<select id="member-unit" aria-label="Days, weeks, months or forever">
+					<option value="1">days</option>
+					<option value="7" selected>weeks</option>
+					<option value="30">months</option>
+					<option value="0">Forever</option>
+				</select>
+			</p>
+			<p class="hint">Counted from now, replacing any end date they have. A month is 30 days. When it ends, the key becomes a normal one.</p>
+			<div class="dialog-actions"><button type="button" id="member-cancel" class="btn ghost">Cancel</button><button class="btn primary">Save</button></div>
+		</form>
+	</dialog>
 
 	<script src="/admin.js" defer></script>
 </body>

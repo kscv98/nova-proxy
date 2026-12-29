@@ -44,22 +44,27 @@
 	<!-- Access code: shown after the terms unless already signed in. -->
 	<div id="access" class="declined" hidden>
 		<h2>Enter your access code</h2>
-		<p>Nova Proxy is invite-only. Ask the owner for a code.</p>
+		<p id="access-intro"></p>
 		<form id="access-form" class="access-form">
 			<input id="access-code" type="password" aria-label="Access code" autocomplete="current-password" required />
 			<button class="btn primary">Unlock</button>
 		</form>
 		<p id="access-error" class="status" role="alert"></p>
+		<div id="free" class="free" hidden>
+			<button id="free-btn" class="btn ghost">Use the free version</button>
+			<p id="free-info" class="status"></p>
+		</div>
 	</div>
 
 	<header class="bar" id="bar" hidden>
 		<button class="logo" id="home-btn" title="Home">✦ Nova</button>
-		<button class="icon" id="back-btn" title="Back">←</button>
-		<button class="icon" id="fwd-btn" title="Forward">→</button>
-		<button class="icon" id="reload-btn" title="Reload">⟳</button>
+		<button class="icon" id="back-btn" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+		<button class="icon" id="fwd-btn" title="Forward" aria-label="Forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+		<button class="icon" id="reload-btn" title="Reload" aria-label="Reload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5"/></svg></button>
 		<form id="bar-form" class="bar-form">
 			<input id="bar-input" type="text" placeholder="Search or enter a URL" autocomplete="off" spellcheck="false" />
 		</form>
+		<button class="icon star" id="star-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9L3.500 9.700l5.900-.800z"/></svg></button>
 		<span id="data-left" class="data-left" hidden></span>
 		<button class="games-btn" data-games>Games</button>
 		<button class="sign-out" data-sign-out>Log out</button>
@@ -68,33 +73,99 @@
 	<!-- Members only: app.js shows this for member keys. -->
 	<nav id="tabs" class="tabs" hidden>
 		<div id="tab-list" class="tab-list" role="tablist" aria-label="Tabs"></div>
-		<button id="new-tab" class="new-tab" title="New tab" aria-label="New tab">+</button>
+		<button id="new-tab" class="new-tab" title="New tab" aria-label="New tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
 	</nav>
 
 	<p id="paused" class="notice paused" role="alert" hidden></p>
 	<p id="notice" class="notice" role="status" hidden>Still loading. This site may be slow, or may not work through Nova.</p>
 
 	<main id="home" class="home" hidden>
+		<a id="version-link" class="version-link" href="/versions.html" target="_blank" rel="noopener" title="See what's new" hidden></a>
 		<h1 class="title">✦ Nova</h1>
 		<form id="home-form" class="home-form">
 			<input id="home-input" type="text" placeholder="Search the web or enter a URL" autocomplete="off" spellcheck="false" autofocus />
 		</form>
-		<button class="btn ghost" data-games>Games</button>
+		<div id="bookmarks" class="bookmarks" aria-label="Bookmarks"></div>
+		<div class="home-actions">
+			<button class="btn ghost" data-games>Games</button>
+			<button class="btn ghost" id="customize-btn" hidden>Customize</button>
+		</div>
 		<p id="status" class="status"></p>
 		<footer class="foot">
 			<a href="#" id="terms-link">Terms of Use</a> ·
-			<a href="https://github.com/kscv98/nova-proxy" target="_blank" rel="noopener">Source code</a>
+			<a href="https://github.com/kscv98/nova-proxy" target="_blank" rel="noopener">Source code</a> ·
+			<a href="#" data-bug>Report a bug</a>
 			<span data-sign-out-item>· <a href="#" data-sign-out>Log out</a></span>
 		</footer>
 	</main>
 
+	<button id="empty-pane" class="empty-pane" hidden>Click here to use this side</button>
+
 	<div id="frames"></div>
+	<div class="pane-area"><div id="divider" class="divider" role="separator" tabindex="0" aria-label="Resize split view" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50" hidden></div></div>
+
+	<div id="menu" class="menu" role="menu" hidden></div>
+	<p id="toast" class="toast" role="status" hidden></p>
+
+	<dialog id="sign-out-dialog" class="dialog">
+		<form id="sign-out-form">
+			<h2>Log out of Nova?</h2>
+			<p>This closes your tabs and logs you out of sites you opened through Nova.</p>
+			<label class="check"><input type="checkbox" id="sign-out-forget" /> Also delete my bookmarks, pinned tabs and theme from this computer. Choose this if other people use it.</label>
+			<div class="dialog-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">Log out</button></div>
+		</form>
+	</dialog>
+
+	<dialog id="news-dialog" class="dialog news" aria-labelledby="news-title">
+		<h2 id="news-title">What's new in Nova</h2>
+		<div id="news" class="news-list" tabindex="0" aria-labelledby="news-title"></div>
+		<div class="dialog-actions">
+			<a class="btn ghost" href="/versions.html" target="_blank" rel="noopener">All versions</a>
+			<button type="button" class="btn primary" data-close autofocus>Got it</button>
+		</div>
+	</dialog>
+
+	<dialog id="bug-dialog" class="dialog">
+		<form id="bug-form">
+			<h2>Report a bug</h2>
+			<label for="bug-text">What happened, and what did you expect?</label>
+			<textarea id="bug-text" rows="6" maxlength="2000" required></textarea>
+			<label class="check" id="bug-page-row"><input type="checkbox" id="bug-page" /> <span>Include the page I was on: <span id="bug-page-address"></span></span></label>
+			<p class="hint">Don't include passwords or your access code.</p>
+			<p id="bug-error" class="status" role="alert"></p>
+			<div class="dialog-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button id="bug-send" class="btn primary">Send</button></div>
+		</form>
+	</dialog>
+
+	<dialog id="theme-dialog" class="dialog">
+		<h2>Customize Nova</h2>
+		<div id="theme-presets" class="presets"></div>
+		<div class="colors">
+			<label>Main color <input type="color" id="theme-accent" /></label>
+			<label>Second color <input type="color" id="theme-accent2" /></label>
+			<label>Background <input type="color" id="theme-bg" /></label>
+			<label>Bars and boxes <input type="color" id="theme-panel" /></label>
+		</div>
+		<label for="theme-image">Background picture for the home screen</label>
+		<input type="file" id="theme-image" accept="image/*" />
+		<label for="theme-dim">Darken the picture</label>
+		<input type="range" id="theme-dim" min="0" max="90" />
+		<p class="hint">Saved on this computer only. Pictures are never uploaded.</p>
+		<div class="dialog-actions">
+			<button type="button" class="btn ghost" id="theme-no-image">Remove picture</button>
+			<button type="button" class="btn ghost" id="theme-reset">Reset</button>
+			<button type="button" class="btn primary" data-close>Done</button>
+		</div>
+	</dialog>
 
 	<!-- Order matters: the controller API reads globalThis.$scramjet on load. -->
 	<script src="/scramjet/scramjet.js" defer></script>
 	<script src="/controller/controller.api.js" defer></script>
 	<script src="/epoxy/index.js" defer></script>
 	<script src="/reconnect.js" defer></script>
+	<script src="/version-notes.js" defer></script>
+	<script src="/ui.js" defer></script>
+	<script src="/tabs.js" defer></script>
 	<script src="/app.js" defer></script>
 </body>
 </html>

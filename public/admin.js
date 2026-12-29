@@ -102,12 +102,30 @@ async function act(action) {
 	}
 }
 
+// The two "how long" pickers. The menu's value is how many days one unit is; 0 is forever.
+for (const id of ["add", "member"]) $(id + "-unit").addEventListener("change", () => showLength(id));
+function showLength(id) {
+	const forever = $(id + "-unit").value === "0";
+	$(id + "-amount").hidden = forever;
+	// Disabled fields aren't checked, so a hidden one can't block the form.
+	$(id + "-amount").disabled = forever || (id === "add" && $("add-type").value !== "member");
+}
+const pickedDays = (id) => Number($(id + "-unit").value) * Number($(id + "-amount").value) || null;
+
+$("add-type").addEventListener("change", () => {
+	$("add-length").hidden = $("add-type").value !== "member";
+	showLength("add");
+});
+showLength("add");
+
 $("add-form").addEventListener("submit", (e) => {
 	e.preventDefault();
 	const name = $("add-name").value.trim();
 	const type = $("add-type").value;
+	const days = type === "member" ? pickedDays("add") : null;
+	if (days > MAX_MEMBER_DAYS) return void ($("message").textContent = TOO_LONG);
 	act(async () => {
-		const { status, data } = await api("/keys", "POST", { name, type });
+		const { status, data } = await api("/keys", "POST", { name, type, days });
 		if (status === 409) return `"${name}" already has a key.`;
 		if (status === 400) return "Use only letters, numbers, - and _ in the name.";
 		if (status !== 201) return "Couldn't save the key.";
@@ -120,9 +138,34 @@ $("add-form").addEventListener("submit", (e) => {
 	});
 });
 
-function changeType(name, type) {
+const MAX_MEMBER_DAYS = 3650; // the same as in security.js
+const TOO_LONG = "That's over 10 years. Choose Forever instead.";
+
+// Asks how long, then makes them a member. Also used to change the end date.
+let memberName = null;
+function askMemberLength(name) {
+	memberName = name;
+	$("member-title").textContent = `Membership for ${name}`;
+	showLength("member");
+	$("member-dialog").showModal();
+}
+$("member-cancel").addEventListener("click", () => $("member-dialog").close());
+// Cancelled: redraw, so the menu goes back to what the key really is.
+$("member-dialog").addEventListener("close", () => { if (memberName) act(async () => {}); memberName = null; });
+$("member-form").addEventListener("submit", (e) => {
+	e.preventDefault();
+	const days = pickedDays("member");
+	$("member-amount").setCustomValidity(days > MAX_MEMBER_DAYS ? TOO_LONG : "");
+	if (!$("member-form").reportValidity()) return;
+	changeType(memberName, "member", days);
+	memberName = null;
+	$("member-dialog").close();
+});
+for (const id of ["member-amount", "member-unit"]) $(id).addEventListener("input", () => $("member-amount").setCustomValidity(""));
+
+function changeType(name, type, days = null) {
 	act(async () => {
-		const { status } = await api("/keys/" + encodeURIComponent(name), "PATCH", { type });
+		const { status } = await api("/keys/" + encodeURIComponent(name), "PATCH", { type, days });
 		if (status !== 200) return `Couldn't change the type for "${name}".`;
 	});
 }
@@ -184,6 +227,44 @@ function drawSafety({ lockdown, safety }) {
 }
 
 // ---------------------------------------------------------------------------
+// Free version and bug reports
+// ---------------------------------------------------------------------------
+let freeOn = false;
+$("free-btn").addEventListener("click", () => {
+	if (!freeOn && !confirm("Turn on the free version? Anyone with your address can then browse through your internet connection, up to the free limits, without a key.")) return;
+	act(async () => {
+		const { status } = await api("/free", "PUT", { on: !freeOn });
+		if (status !== 200) return "Couldn't change the free version.";
+	});
+});
+
+function drawFree({ free }) {
+	freeOn = free.enabled;
+	$("free-btn").textContent = freeOn ? "Turn off free version" : "Turn on free version";
+	$("free-warning").hidden = !(freeOn && free.sharedAddress);
+	$("free-status").textContent = !freeOn ? "Off. Everyone needs a key."
+		: `● On${free.pausedUntil ? `, paused until ${when(free.pausedUntil)} (too much activity)` : ""}. ${free.online} online now, ${free.peopleToday} today. ` +
+			`Used ${size(free.bytesToday)} of the ${size(free.totalLimit)} they share; ${size(free.dailyLimit)} each.`;
+}
+
+function drawBugs({ bugs }) {
+	$("bug-count").textContent = bugs.length ? `(${bugs.length})` : "";
+	$("bugs").replaceChildren(...(bugs.length ? bugs.map((bug) => {
+		const done = el("button", { className: "btn ghost" }, "Done");
+		done.dataset.name = bug.id;
+		done.addEventListener("click", () => act(async () => {
+			const { status } = await api("/bugs/" + bug.id, "DELETE");
+			if (status !== 200 && status !== 404) return "Couldn't remove that report.";
+		}));
+		const who = bug.who.startsWith("free:") ? `Free visitor ${bug.who.slice(5, 11)}` : bug.who;
+		const details = el("div", {}, el("div", { className: "muted" }, `${who} · ${when(bug.at)}`), el("p", {}, bug.text));
+		// Shown as text, not a link: it's whatever the visitor typed.
+		if (bug.page) details.append(el("div", { className: "muted" }, `On ${bug.page}`));
+		return el("article", { className: "bug" }, details, done);
+	}) : [el("p", { className: "muted" }, "No reports.")]));
+}
+
+// ---------------------------------------------------------------------------
 // Drawing
 // ---------------------------------------------------------------------------
 const TYPE_NAMES = { normal: "Normal", member: "Member" };
@@ -194,8 +275,13 @@ function typeCell(person) {
 	const menu = el("select", { ariaLabel: `Key type for ${person.name}` },
 		...Object.entries(TYPE_NAMES).map(([value, label]) => el("option", { value, label, selected: value === person.type })));
 	menu.dataset.name = person.name;
-	menu.addEventListener("change", () => changeType(person.name, menu.value));
-	return el("td", {}, menu, el("div", { className: "muted" }, person.type === "member" ? "Tabs" : "No tabs"));
+	menu.addEventListener("change", () => menu.value === "member" ? askMemberLength(person.name) : changeType(person.name, menu.value));
+	if (person.type !== "member") return el("td", {}, menu, el("div", { className: "muted" }, "No tabs"));
+	const length = el("button", { className: "link", title: "Change how long", ariaLabel: `Change how long ${person.name} is a member` },
+		person.memberUntil ? `Until ${endDate(person.memberUntil)}` : "Forever");
+	length.dataset.name = person.name;
+	length.addEventListener("click", () => askMemberLength(person.name));
+	return el("td", {}, menu, el("div", {}, length));
 }
 
 // ---------------------------------------------------------------------------
@@ -273,6 +359,8 @@ function personRow(person, { now }) {
 		el("td", {}, size(person.bytesToday), el("div", { className: "muted" }, `of ${size(person.dailyLimit)}`)), last);
 }
 
+const endDate = (at) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }); // with the year
+const lasts = (e) => e.until ? ` until ${endDate(e.until)}` : "";
 const EVENTS = {
 	"connected": () => "Connected",
 	"disconnected": (e) => `Disconnected after ${duration(e.seconds)}, ${size(e.bytes)}${e.ping === null ? "" : `, average ping ${e.ping} ms`}`,
@@ -280,20 +368,23 @@ const EVENTS = {
 	"signed-out": () => "Logged out",
 	"admin-signed-in": (e) => `Signed in from ${e.ip}`,
 	"wrong-key": (e) => `Wrong key from ${e.ip}`,
-	"key-added": (e) => `Key added${e.keyType ? ` (${TYPE_NAMES[e.keyType]})` : ""}`,
-	"key-type": (e) => `Changed to ${TYPE_NAMES[e.keyType]}`,
+	"key-added": (e) => `Key added${e.keyType ? ` (${TYPE_NAMES[e.keyType]}${lasts(e)})` : ""}`,
+	"key-type": (e) => `Changed to ${TYPE_NAMES[e.keyType]}${lasts(e)}`,
+	"member-ended": (e) => `Membership ended ${when(e.until)}, now Normal`,
 	"key-removed": () => "Key removed",
 	"daily-limit": () => "Reached the daily data limit",
 	"lockdown-started": (e) => `Paused everyone for ${e.minutes} min (${e.reason})`,
 	"safety-net": (e) => `Turned the safety net ${e.on ? "on" : "off"}`,
+	"free-switched": (e) => `Turned the free version ${e.on ? "on" : "off"}`,
+	"free-paused": (e) => `Paused the free version for ${e.minutes} min (${e.reason})`,
 	"lockdown-ended": (e) => e.reason === "admin" ? "Ended the pause" : "Pause ended",
 };
 
 function historyRow(event) {
 	const who = event.name ?? (event.type === "admin-signed-in" || event.by === "admin" ? "Admin"
-		: event.type.startsWith("lockdown") ? "Safety net" : "Unknown");
+		: /^lockdown|^free-paused/.test(event.type) ? "Safety net" : "Unknown");
 	const row = el("tr", {}, el("td", { className: "muted" }, when(event.at)), el("td", {}, who), el("td", {}, EVENTS[event.type]?.(event) ?? event.type));
-	if (event.type === "wrong-key" || event.type === "lockdown-started" || (event.type === "safety-net" && !event.on)) row.className = "warn";
+	if (event.type === "wrong-key" || /^(lockdown-started|free-paused)$/.test(event.type) || (event.type === "safety-net" && !event.on)) row.className = "warn";
 	return row;
 }
 
@@ -304,12 +395,14 @@ async function refresh() {
 	$("login").hidden = true;
 	$("admin").hidden = false;
 	drawSafety(data);
+	drawFree(data);
+	drawBugs(data);
 	const focused = document.activeElement?.dataset?.name;
 	const tag = document.activeElement?.tagName;
 	$("people").replaceChildren(...(data.people.length ? data.people.map((p) => personRow(p, data)) : [emptyRow(6, "No keys yet. Add one above.")]));
 	$("history").replaceChildren(...(data.history.length ? data.history.map(historyRow) : [emptyRow(3, "Nothing yet.")]));
 	// Put focus back on the same control after redrawing.
-	if (focused) [...$("people").querySelectorAll(tag === "SELECT" ? "select" : "button")].find((b) => b.dataset.name === focused)?.focus();
+	if (focused) [...$("admin").querySelectorAll(tag === "SELECT" ? "select" : "button")].find((b) => b.dataset.name === focused)?.focus();
 }
 
 setInterval(async () => {

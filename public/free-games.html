@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nova Games</title>
+
+  <style>
+    body {
+      margin: 0;
+      padding: 24px;
+      background: #111827;
+      color: white;
+      font-family: Arial, sans-serif;
+    }
+
+    h1 {
+      margin-top: 0;
+    }
+
+    #search {
+      width: 100%;
+      max-width: 500px;
+      padding: 12px;
+      border: 1px solid #374151;
+      border-radius: 8px;
+      background: #1f2937;
+      color: white;
+      font-size: 16px;
+      box-sizing: border-box;
+    }
+
+    #game-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+      gap: 12px;
+      margin: 24px 0;
+    }
+
+    .game-card {
+      padding: 16px;
+      background: #1f2937;
+      border: 1px solid #374151;
+      border-radius: 8px;
+      color: white;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .game-card:hover {
+      background: #374151;
+    }
+
+    .game-card strong {
+      display: block;
+      margin-bottom: 6px;
+    }
+
+    .game-card small {
+      color: #9ca3af;
+    }
+
+    #player-section {
+      margin-top: 30px;
+    }
+
+    #game-frame {
+      width: 100%;
+      height: 650px;
+      border: 1px solid #374151;
+      border-radius: 10px;
+      background: black;
+    }
+
+    #status {
+      color: #9ca3af;
+      margin: 12px 0;
+    }
+
+    #player-controls {
+      display: flex;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    #load-more,
+    #player-controls button {
+      padding: 12px 20px;
+      background: #2563eb;
+      color: white;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+
+    #load-more:disabled,
+    #player-controls button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+
+    #credit {
+      margin-left: auto;
+      align-self: center;
+      color: #9ca3af;
+    }
+
+    /* "Open in window" loads this same page with only the game showing */
+    .game-only {
+      padding: 0;
+      overflow: hidden;
+      background: black;
+    }
+
+    .game-only > :not(#player-section),
+    .game-only #game-title,
+    .game-only #player-controls {
+      display: none;
+    }
+
+    .game-only #player-section {
+      margin: 0;
+    }
+
+    .game-only #game-frame {
+      display: block;
+      height: 100vh;
+      border: 0;
+      border-radius: 0;
+    }
+  </style>
+</head>
+
+<body>
+
+  <h1>Games</h1>
+
+  <input
+    id="search"
+    type="text"
+    placeholder="Search games..."
+  >
+
+  <p id="status"></p>
+
+  <div id="game-list"></div>
+
+  <button id="load-more" hidden>Load More</button>
+
+  <section id="player-section">
+    <h2 id="game-title">Select a game</h2>
+
+    <div id="player-controls">
+      <button id="open-window" disabled>Open in window</button>
+      <button id="fullscreen" disabled>Fullscreen</button>
+      <a id="credit" target="_blank" rel="noopener"></a>
+    </div>
+
+    <!-- No allow-same-origin: games are other people's code, and with it they
+         could read Nova's storage, use your session and see your site logins. -->
+    <iframe
+      id="game-frame"
+      title="Game player"
+      sandbox="allow-scripts allow-pointer-lock"
+      allow="autoplay; fullscreen; gamepad"
+      allowfullscreen
+      referrerpolicy="no-referrer"
+    ></iframe>
+  </section>
+
+  <script src="/games-list.js"></script>
+  <script>
+    // The games come from games-list.js. play.html downloads and runs them.
+    const searchInput = document.getElementById("search");
+    const gameList = document.getElementById("game-list");
+    const status = document.getElementById("status");
+    const loadMoreButton = document.getElementById("load-more");
+    const gameFrame = document.getElementById("game-frame");
+    const gameTitle = document.getElementById("game-title");
+    const openWindowButton = document.getElementById("open-window");
+    const fullscreenButton = document.getElementById("fullscreen");
+    const credit = document.getElementById("credit");
+
+    const PAGE_SIZE = 40;
+    const MAX_SAVE_LENGTH = 1024 * 1024;
+
+    let filteredGames = NOVA_GAMES;
+    let displayedCount = 0;
+    let currentGame = null;
+
+    // Display game cards
+    function renderGames() {
+      gameList.replaceChildren();
+      displayedCount = 0;
+
+      showMoreGames();
+    }
+
+    function showMoreGames() {
+      const nextGames = filteredGames.slice(
+        displayedCount,
+        displayedCount + PAGE_SIZE
+      );
+
+      for (const game of nextGames) {
+        const card = document.createElement("button");
+        card.className = "game-card";
+
+        const name = document.createElement("strong");
+        name.textContent = game.name;
+
+        const details = document.createElement("small");
+        details.textContent = `${game.category}. ${game.description}`;
+
+        card.append(name, details);
+        card.addEventListener("click", () => playGame(game));
+        gameList.appendChild(card);
+      }
+
+      displayedCount += nextGames.length;
+
+      loadMoreButton.hidden =
+        displayedCount >= filteredGames.length;
+
+      status.textContent =
+        `${filteredGames.length} games found. Showing ${displayedCount}.`;
+    }
+
+    // Search games
+    searchInput.addEventListener("input", () => {
+      const query = searchInput.value.toLowerCase().trim();
+
+      filteredGames = NOVA_GAMES.filter(game =>
+        [game.name, game.category, game.description, game.author]
+          .join(" ")
+          .toLowerCase()
+          .includes(query)
+      );
+
+      renderGames();
+    });
+
+    loadMoreButton.addEventListener("click", showMoreGames);
+
+    function playGame(game) {
+      currentGame = game;
+      gameTitle.textContent = game.name;
+      credit.textContent = `${game.author} · ${game.license}`;
+      credit.href = game.source;
+      openWindowButton.disabled = false;
+      fullscreenButton.disabled = false;
+
+      gameFrame.src = "/play.html?game=" + encodeURIComponent(game.id);
+      document.getElementById("player-section").scrollIntoView();
+    }
+
+    function stopGame() {
+      currentGame = null;
+      gameFrame.removeAttribute("src");
+      gameTitle.textContent = "Select a game";
+      credit.textContent = "";
+      openWindowButton.disabled = true;
+      fullscreenButton.disabled = true;
+    }
+
+    // Send key presses to the game as soon as it has loaded
+    gameFrame.addEventListener("load", () => {
+      if (currentGame) gameFrame.focus();
+    });
+
+    // A sandboxed game has no storage of its own, so this page keeps its saves.
+    addEventListener("message", ({ source, data }) => {
+      if (!currentGame || source !== gameFrame.contentWindow) return;
+
+      const key = "nova:game:" + currentGame.id;
+
+      if (data?.type === "nova:ready") {
+        // "*" because a sandboxed page has no address to name.
+        source.postMessage(
+          { type: "nova:start", save: localStorage.getItem(key) },
+          "*"
+        );
+      } else if (
+        data?.type === "nova:save" &&
+        typeof data.save === "string" &&
+        data.save.length <= MAX_SAVE_LENGTH
+      ) {
+        try {
+          localStorage.setItem(key, data.save);
+        } catch {
+          // The browser's storage is full
+        }
+      }
+    });
+
+    openWindowButton.addEventListener("click", () => {
+      const gameWindow = window.open(
+        "/free-games.html?game=" + encodeURIComponent(currentGame.id),
+        "_blank",
+        "popup,width=1280,height=720"
+      );
+
+      if (!gameWindow) {
+        status.textContent =
+          "The window was blocked. Allow pop-ups for this page and try again.";
+        return;
+      }
+
+      stopGame(); // so two copies aren't running at once
+      status.textContent = "Game opened in a new window.";
+    });
+
+    fullscreenButton.addEventListener("click", async () => {
+      try {
+        await gameFrame.requestFullscreen();
+        gameFrame.focus();
+      } catch (error) {
+        console.error(error);
+        status.textContent = "Fullscreen isn't available here.";
+      }
+    });
+
+    // Logging out of Nova clears saves, so don't let a running game write more.
+    new BroadcastChannel("nova:signed-out").addEventListener("message", () => {
+      stopGame();
+      window.close(); // only works for windows opened by "Open in window"
+    });
+
+    renderGames();
+
+    const windowGame = NOVA_GAMES.find(game =>
+      game.id === new URLSearchParams(location.search).get("game")
+    );
+
+    if (windowGame) {
+      document.body.className = "game-only";
+      document.title = windowGame.name;
+      playGame(windowGame);
+    }
+  </script>
+
+</body>
+</html>
