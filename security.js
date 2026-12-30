@@ -781,6 +781,7 @@ export const SECURITY_HEADERS = {
 	"X-Content-Type-Options": "nosniff",
 	"Referrer-Policy": "same-origin",
 	// Every proxied site shares our origin, so allowing one site to use the
-	// camera would allow all of them. Switch these off completely.
-	"Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), display-capture=()",
+	// camera would allow all of them. Switch these off completely. Screen capture is
+	// for Nova's screenshots; the browser asks the person every single time.
+	"Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), display-capture=(self)",
 };

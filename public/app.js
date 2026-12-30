@@ -47,6 +47,7 @@ $("terms-accept").addEventListener("click", () => {
 		JSON.stringify({ version: TERMS_VERSION, acceptedAt: new Date().toISOString() })
 	);
 	$("terms").hidden = true;
+	if (!usedNovaBefore) save("nova:tour", "new"); // shown once they're in
 	startApp();
 });
 
@@ -188,9 +189,8 @@ async function getServiceWorker() {
 	return navigator.serviceWorker.controller ?? registration.active;
 }
 
-function wispUrl() {
-	return (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/wisp/";
-}
+let proxyTransport = null; // these two are for switching servers, see wisp.js
+let proxySockets = null;
 
 async function initProxy() {
 	const { Controller } = $scramjetController;
@@ -200,21 +200,32 @@ async function initProxy() {
 	// lower-level epoxy-tls class, not a ProxyTransport.)
 	const Epoxy = EpoxyTransport.default;
 
-	// One controller and one connection to Nova, shared by every tab.
-	controller = new Controller({
-		serviceworker: await getServiceWorker(),
-		transport: new ReconnectingTransport(() => new Epoxy({ wisp: wispUrl() }), {
-			sockets: watchSockets(window),
-			viewport: () => {
-				const { width, height } = activeTab?.iframe.getBoundingClientRect() ?? {};
-				return width ? { width, height } : { width: innerWidth, height: innerHeight }; // hidden frames measure 0
-			},
-		}),
+	// One controller and one connection to the Wisp server, shared by every tab.
+	proxySockets = watchSockets(window);
+	proxyTransport = new ReconnectingTransport(() => new Epoxy({ wisp: wispUrl() }), {
+		sockets: proxySockets,
+		viewport: () => {
+			const { width, height } = activeTab?.iframe.getBoundingClientRect() ?? {};
+			return width ? { width, height } : { width: innerWidth, height: innerHeight }; // hidden frames measure 0
+		},
+		// Nova has to open even when someone's own server is down, or they couldn't change it.
+		canStartWithout: () => Boolean(customWisp()),
+		lostMessage: () => customWisp()
+			? `Can't reach your Wisp server (${new URL(customWisp()).host}). Try again, or go back to Nova's own server in the settings.`
+			: "Lost the connection to the Nova server. Reload the page to try again.",
 	});
+	controller = new Controller({ serviceworker: await getServiceWorker(), transport: proxyTransport });
 	await controller.wait();
 	openTab();
 	restorePins();
-	if (embeddedTarget && isWebAddress(embeddedTarget)) navigate(embeddedTarget);
+	if (!embedded?.sites.length) return;
+	const [first, ...others] = embedded.sites;
+	navigate(first);
+	for (const site of others) {
+		const tab = openTab(null, { background: true });
+		if (tab) Object.assign(tab, { home: false, asleep: true, address: site }); // loads when they open it
+	}
+	switchTo(tabs[embedded.active] ?? tabs[0]);
 }
 
 // ---------------------------------------------------------------------------
@@ -255,9 +266,26 @@ function watchPage(tab, page) {
 		page.addEventListener("beforeunload", tab.onLeave);
 		page.addEventListener("hashchange", tab.onHashChange);
 		page.addEventListener("pointerdown", tab.onTouch, true);
+		page.addEventListener("keydown", onShortcut, true);
 	} catch {
 		// Not ours to touch, for example a browser error page.
 	}
+}
+
+// Links that save a file, for the downloads page. Sites also click links that were
+// never added to the page, which no listener would hear.
+const watchedLinks = new WeakSet();
+function watchLinks(page) {
+	if (watchedLinks.has(page.document)) return;
+	watchedLinks.add(page.document);
+	page.addEventListener("click", (e) => noteDownloadLink(e.target?.closest?.("a[download]")), true);
+	const links = page.HTMLAnchorElement?.prototype;
+	if (!links) return;
+	const { click } = links;
+	links.click = function () {
+		if (!this.isConnected && this.hasAttribute("download")) noteDownloadLink(this);
+		return click.call(this);
+	};
 }
 
 // ---------------------------------------------------------------------------
@@ -286,7 +314,7 @@ const usedNovaBefore = localStorage.getItem(TERMS_KEY) !== null;
 
 // After an update: everything added since the version this browser last saw.
 function showNews(versions) {
-	if (embeddedTarget !== null) return; // an about:blank window; the main one shows it
+	if (embedded) return; // an about:blank window; the main one shows it
 	const current = versions[0].number;
 	const seen = localStorage.getItem(SEEN_KEY);
 	if (seen === current) return;
@@ -321,7 +349,8 @@ async function showDataLeft() {
 		if (res.status === 403) return location.reload(); // just blocked: startApp shows the message
 		if (!res.ok) return;
 		const { type, memberUntil, paused, full, used, limit, resetsAt } = await res.json();
-		showPaused(paused);
+		const own = customWisp(); // then Nova's limits and pauses don't matter for loading sites
+		showPaused(own ? null : paused);
 		if (type === "member") { allowTabs(); allowThemes(); }
 		showMembership(type, memberUntil);
 		const left = full ? 0 : Math.max(0, limit - used);
@@ -331,8 +360,12 @@ async function showDataLeft() {
 		else badge.textContent = "No data left";
 		badge.title = (full ? "Today's shared free data is used up. " : { member: memberUntil ? `Member until ${new Date(memberUntil).toLocaleDateString([], { dateStyle: "medium" })}. ` : "Member. ", free: "Free version. " }[type] ?? "") + `Used ${formatBytes(used)} of ${formatBytes(limit)} today. ` +
 			`Resets at ${new Date(resetsAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
-		badge.classList.toggle("low", left > 0 && left < limit * 0.1);
-		badge.classList.toggle("empty", left === 0);
+		if (own) {
+			badge.textContent = "Own server";
+			badge.title = `Sites load through ${new URL(own).host}, so they don't use your data in Nova.`;
+		}
+		badge.classList.toggle("low", !own && left > 0 && left < limit * 0.1);
+		badge.classList.toggle("empty", !own && left === 0);
 		badge.hidden = false;
 	} catch {
 		// Offline for a moment; the next check will catch up.
@@ -396,6 +429,7 @@ function toggleGames() {
 	gamesFrame = Object.assign(document.createElement("iframe"), {
 		className: "games-frame", title: "Games", allow: "autoplay; fullscreen; gamepad", src: usingFree ? "/free-games.html" : "/games.html",
 	});
+	gamesFrame.addEventListener("load", (e) => e.target.contentWindow?.addEventListener("keydown", onShortcut, true));
 	document.body.append(gamesFrame);
 }
 
@@ -417,12 +451,20 @@ function toUrl(input) {
 }
 
 function navigate(input, tab = activeTab) {
+	const page = /^nova:\/*([a-z]*)\/?$/i.exec(input.trim())?.[1].toLowerCase();
+	if (page !== undefined) {
+		if (page in PAGES && page !== "reader") return openPage(page);
+		if (!page || page === "home" || page === "newtab") return goHome();
+		return toast(`Nova has no page called "${page}". Try nova://${Object.keys(PAGES).filter((name) => name !== "reader").join(", nova://")}.`);
+	}
 	const url = toUrl(input);
 	if (!url || !tab) return;
-	tab.home = tab.asleep = false;
+	tab.home = tab.asleep = tab.under = false;
+	tab.page = "";
 	tab.address = url;
 	tab.title = "";
 	tab.icon = "";
+	tab.visited = null;
 	if (tab === activeTab) switchTo(tab);
 	else layout();
 	startLoading(tab);
@@ -433,6 +475,8 @@ function goHome() {
 	closeGames();
 	if (!activeTab) return;
 	stopLoading(activeTab);
+	activeTab.page = "";
+	activeTab.under = false;
 	activeTab.home = true;
 	switchTo(activeTab);
 }
@@ -447,7 +491,10 @@ function syncAddress(tab) {
 		tab.address = tab.client?.global === page
 			? tab.client.url.href
 			: decodeURIComponent(page.location.pathname.slice(tab.frame.prefix.length));
-		if (tab === activeTab) { $("bar-input").value = tab.address; renderStar(); }
+		if (tab === activeTab) {
+			if (document.activeElement !== $("bar-input")) $("bar-input").value = tab.address; // not while they're typing
+			renderStar();
+		}
 		renderTabs();
 	} catch {
 		// Cross-origin or not yet loaded; leave the bar alone.
@@ -464,9 +511,13 @@ $("bar-form").addEventListener("submit", (e) => {
 	navigate($("bar-input").value);
 });
 $("home-btn").addEventListener("click", goHome);
-$("back-btn").addEventListener("click", () => gamesFrame ? closeGames() : activeTab?.frame.back());
+$("back-btn").addEventListener("click", () => gamesFrame ? closeGames() : activeTab?.page ? closePage() : activeTab?.frame.back());
 $("fwd-btn").addEventListener("click", () => activeTab?.frame.forward());
-$("reload-btn").addEventListener("click", () => activeTab?.frame.reload());
+$("reload-btn").addEventListener("click", () => {
+	if (activeTab?.page && activeTab.page !== "reader") return PAGES[activeTab.page].render();
+	if (activeTab?.page) closePage();
+	activeTab?.frame.reload();
+});
 $("new-tab").addEventListener("click", () => openTab());
 
 // ---------------------------------------------------------------------------
@@ -485,7 +536,7 @@ async function startApp() {
 	$("bar").hidden = false;
 	renderBookmarks();
 	showVersion();
-	showDataLeft();
+	const known = showDataLeft(); // also says what kind of key this is
 	$("home").hidden = false;
 	$("home-input").focus();
 	const status = $("status");
@@ -493,6 +544,8 @@ async function startApp() {
 	try {
 		await initProxy();
 		status.textContent = "";
+		await known; // members have more to see
+		if (!embedded && readSaved("nova:tour", "") === "new" && !document.querySelector("dialog[open]")) startTour();
 	} catch (err) {
 		console.error(err);
 		status.textContent = "Proxy failed to start: " + err.message;

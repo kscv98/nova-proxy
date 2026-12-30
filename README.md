@@ -110,7 +110,35 @@ Members can right-click a tab to duplicate it, pin it, split the view, group it,
 `about:blank` window, or close the tabs to its right. Pinned tabs come back next time and load
 when clicked. Members also get **Customize** on the home screen for colors and a background picture.
 
-Bookmarks (the star) are for everyone. Bookmarks, pinned tabs and themes stay in that browser
+Members can also reopen closed tabs, put the tabs down the left side and make tab groups. Groups
+come back next time.
+
+The three-dot menu has the rest, and is for everyone:
+
+- **Nova's own pages** open in tabs: `nova://history`, `nova://downloads`, `nova://performance` and
+  `nova://settings`. They are part of `index.html`, not sites.
+- **Command palette** (Alt+K) finds commands, tabs, bookmarks and history.
+- **Reader mode** shows only the article. **Developer tools** have a console, elements and network
+  list for the open site; console code goes through Scramjet, so it sees the site and not Nova.
+- **Screenshots** use the browser's screen sharing, which asks every time.
+- **about:blank** opens either only this tab, without Nova's bars, or all of Nova with every tab.
+- **Mute this tab** (Alt+U) silences players and game sounds (Web Audio) in one tab only.
+- **Take the tour** points out the features one by one. New visitors see it once by themselves.
+- **Wisp server** in the settings lets someone use another one instead of Nova's. It's tested by
+  opening a site through it before it's saved. Nova's daily limits, pauses and blocked sites
+  only apply to Nova's own server.
+- **Install as an app**, in browsers that support it. The app belongs to one address, so it stops
+  working when a quick tunnel gets a new one.
+
+History, downloads and settings stay in that browser's `localStorage` and are never sent to Nova.
+History keeps the last 1,000 sites, and the suggestions under the search box come from it. Settings
+can delete any of it, including the logins of sites opened through Nova. It can also
+export everything except site logins and the Wisp server to a file, and import that on another computer. Imported files
+are checked and rebuilt, since anyone could have edited them. Every shortcut can be
+changed. They use Alt because browsers keep keys like Ctrl+T and Ctrl+W for themselves.
+
+Bookmarks (the star) are for everyone. Settings has five looks for them, and a bookmarks bar
+(Alt+Shift+B). Bookmarks, pinned tabs and themes stay in that browser
 and are never sent to Nova. Logging out keeps them unless the person ticks the box to delete them.
 
 ## Versions
@@ -173,6 +201,19 @@ ping, not which sites. Wrong codes are recorded with the IP address.
 | `public/app.js` | Terms logic, SW registration, controller, navigation |
 | `public/ui.js` | Menus, bookmarks, themes, bug reports |
 | `public/tabs.js` | Tabs: split view, pins, groups, right-click menu |
+| `public/pages.js` | Nova's own pages: downloads, performance, deleting data |
+| `public/bookmarks.js` | Bookmarks, their looks and the bookmarks bar |
+| `public/suggest.js` | Top searches and matching sites under the search box |
+| `scramjet-fix.js` | Makes logging in through a pop-up work, by fixing one Scramjet function as it's served |
+| `public/history.js` | The history page |
+| `public/shortcuts.js` | Every command, its keyboard shortcut, and the settings page |
+| `public/menu.js` | Three-dot menu, command palette, now playing, screenshots, about:blank, installing |
+| `public/sound.js` | Muting one tab |
+| `public/wisp.js` | Using another Wisp server |
+| `public/backup.js` | Exporting and importing someone's data |
+| `public/tour.js` | The walkthrough |
+| `public/reader.js`, `public/devtools.js` | Reader mode and developer tools |
+| `public/new-year.js` | Fireworks and countdown, December 28 to January 3 |
 | `public/games.html` | Games for people with a key |
 | `public/free-games.html`, `public/games-list.js`, `public/play.html`, `public/play.js` | Open-source games for the free version |
 | `public/admin.html`, `public/admin.js` | Admin page |

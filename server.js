@@ -9,8 +9,9 @@
 //      the Scramjet service worker.
 
 import { createServer, STATUS_CODES } from "node:http";
-import { existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import Fastify from "fastify";
 import fastifyStatic from "@fastify/static";
 import { WebSocketServer } from "ws";
@@ -20,6 +21,7 @@ import { controllerPath } from "@mercuryworkshop/scramjet-controller/path";
 import { createGuard, loadSettings, parseBlockedSites, ADMIN_PAGE_POLICY, PLAY_PAGE_POLICY, SECURITY_HEADERS } from "./security.js";
 import { createStore } from "./store.js";
 import { readVersions } from "./versions.js";
+import { fixScramjet } from "./scramjet-fix.js";
 
 // Optional settings file, see .env.example. Real environment variables win.
 const envFile = fileURLToPath(new URL("./.env", import.meta.url));
@@ -145,6 +147,17 @@ fastify.get("/api/usage", async (req, reply) => {
 	return usage;
 });
 
+// For the performance page to time. Says nothing, so it needs no key.
+fastify.get("/api/ping", async (req, reply) => reply.code(204).header("Cache-Control", "no-store").send());
+
+// "Delete my data" in the settings: forgets the sites' logins but keeps the person's
+// Nova session. It only affects the browser that asks. Another website can't ask for
+// it, because browsers check with us before a cross-site DELETE and we don't allow it.
+fastify.delete("/api/site-data", async (req, reply) => {
+	reply.header("Cache-Control", "no-store").header("Clear-Site-Data", '"storage"');
+	return {};
+});
+
 // Public, like the source code it describes.
 fastify.get("/api/versions", async (req, reply) => {
 	reply.header("Cache-Control", "no-store");
@@ -222,6 +235,15 @@ const setHeaders = (reply, path) => {
 	if (path.endsWith("play.html")) reply.header("Content-Security-Policy", PLAY_PAGE_POLICY);
 };
 fastify.register(fastifyStatic, { root: publicPath, decorateReply: true, setHeaders });
+// This one file goes out with a fix, see scramjet-fix.js.
+const scramjet = fixScramjet(readFileSync(new URL("scramjet.js", pathToFileURL(scramjetPath + "/")), "utf8"));
+if (!scramjet.fixed) console.warn("WARNING: This version of Scramjet doesn't match scramjet-fix.js, so logging in through pop-ups may not work.");
+const scramjetTag = `"${createHash("sha256").update(scramjet.code).digest("base64url")}"`;
+fastify.get("/scramjet/scramjet.js", async (req, reply) => {
+	reply.header("Cache-Control", "public, max-age=0").header("ETag", scramjetTag);
+	if (req.headers["if-none-match"]?.includes(scramjetTag)) return reply.code(304).send();
+	return reply.type("text/javascript; charset=utf-8").send(scramjet.code);
+});
 fastify.register(fastifyStatic, { root: scramjetPath, prefix: "/scramjet/", decorateReply: false });
 fastify.register(fastifyStatic, { root: controllerPath, prefix: "/controller/", decorateReply: false });
 fastify.register(fastifyStatic, { root: epoxyPath, prefix: "/epoxy/", decorateReply: false });

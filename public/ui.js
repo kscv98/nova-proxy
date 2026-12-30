@@ -1,4 +1,4 @@
-// Nova Proxy - menus, bookmarks, themes and bug reports
+// Nova Proxy - menus, themes and bug reports
 //
 // Uses $ and make from version-notes.js. Loaded before tabs.js and app.js, which
 // share these helpers. Bookmarks, pinned tabs and themes are kept in this browser's localStorage and never sent to Nova.
@@ -6,13 +6,22 @@
 "use strict";
 
 // What stays on this computer after logging out, unless the person says otherwise.
-const KEPT_KEYS = ["nova:bookmarks", "nova:pins", "nova:theme", "nova:seen-version", "nova:fireworks-off"];
+const KEPT_KEYS = ["nova:bookmarks", "nova:pins", "nova:groups", "nova:history", "nova:downloads", "nova:settings", "nova:wisp", "nova:theme", "nova:seen-version", "nova:tour", "nova:fireworks-off"];
 
 function readSaved(key, fallback) {
 	try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 }
 function save(key, value) {
 	try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; } // storage is full
+}
+
+function drawIcon(path) {
+	const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+	svg.setAttribute("viewBox", "0 0 24 24");
+	svg.setAttribute("aria-hidden", "true");
+	svg.append(document.createElementNS("http://www.w3.org/2000/svg", "path"));
+	svg.firstChild.setAttribute("d", path);
+	return svg;
 }
 
 let toastTimer = null;
@@ -28,16 +37,23 @@ document.querySelectorAll("dialog [data-close]").forEach((node) => node.addEvent
 // ---------------------------------------------------------------------------
 // Right-click menu
 // ---------------------------------------------------------------------------
-// items: { label, action, disabled }, a DOM node, or null for a line.
+// items: { label, action, disabled, color }, a DOM node, or null for a line.
 let menuOwner = null; // gets the focus back
-function openMenu(x, y, items) {
+function openMenu(x, y, items, kind = "") {
 	closeMenu();
 	menuOwner = document.activeElement;
 	const menu = $("menu");
+	menu.className = `menu ${kind}`;
 	menu.replaceChildren(...items.map((item) => {
 		if (!item) return make("hr");
 		if (item instanceof Node) return item;
-		const button = make("button", { textContent: item.label, disabled: Boolean(item.disabled) });
+		const button = make("button", { disabled: Boolean(item.disabled) }, make("span", {}, item.label));
+		if (item.hint) button.append(make("kbd", {}, item.hint));
+		if (item.color) {
+			const dot = make("span", { className: "menu-dot" });
+			dot.style.background = item.color;
+			button.prepend(dot);
+		}
 		button.setAttribute("role", "menuitem");
 		button.addEventListener("click", () => { closeMenu(); item.action(); });
 		return button;
@@ -69,61 +85,8 @@ $("menu").addEventListener("keydown", (e) => {
 	buttons[(at + step + buttons.length) % buttons.length].focus();
 });
 
-// ---------------------------------------------------------------------------
-// Bookmarks
-// ---------------------------------------------------------------------------
-const MAX_BOOKMARKS = 60;
-const isWebAddress = (url) => { try { return /^https?:$/.test(new URL(url).protocol); } catch { return false; } };
-
-const readBookmarks = () => {
-	const list = readSaved("nova:bookmarks", []);
-	return Array.isArray(list) ? list.filter((item) => isWebAddress(item?.url)) : [];
-};
-const isBookmarked = (url) => readBookmarks().some((item) => item.url === url);
-
-function toggleBookmark(tab) {
-	if (!tab || tab.home || !isWebAddress(tab.address)) return;
-	const list = readBookmarks();
-	const index = list.findIndex((item) => item.url === tab.address);
-	if (index >= 0) list.splice(index, 1);
-	else if (list.length >= MAX_BOOKMARKS) return toast(`You can keep ${MAX_BOOKMARKS} bookmarks. Remove one first.`);
-	else list.push({ url: tab.address, title: tabLabel(tab).slice(0, 100) });
-	if (!save("nova:bookmarks", list)) return toast("This browser's storage is full, so the bookmark wasn't saved.");
-	renderBookmarks();
-	toast(index >= 0 ? "Bookmark removed." : "Bookmarked. It's on your home screen.");
-}
-
-function renderBookmarks() {
-	$("bookmarks").replaceChildren(...readBookmarks().map(({ url, title }) => {
-		const host = new URL(url).hostname.replace(/^www\./, "");
-		const open = make("button", { className: "bookmark-open", title: url },
-			make("span", { className: "bookmark-letter", textContent: host.charAt(0).toUpperCase() }),
-			make("span", { className: "bookmark-title", textContent: String(title || host) }));
-		open.addEventListener("click", () => navigate(url));
-		open.addEventListener("auxclick", (e) => { if (e.button === 1 && tabsAllowed) openTab(url); });
-		const remove = make("button", { className: "bookmark-remove", textContent: "×", title: "Remove bookmark", ariaLabel: `Remove bookmark ${title}` });
-		remove.addEventListener("click", () => {
-			save("nova:bookmarks", readBookmarks().filter((item) => item.url !== url));
-			renderBookmarks();
-		});
-		return make("div", { className: "bookmark" }, open, remove);
-	}));
-	renderStar();
-}
-
-function renderStar() {
-	const on = Boolean(activeTab && !activeTab.home && isBookmarked(activeTab.address));
-	$("star-btn").disabled = !activeTab || activeTab.home;
-	$("star-btn").classList.toggle("on", on);
-	$("star-btn").title = on ? "Remove bookmark" : "Bookmark this page";
-	$("star-btn").setAttribute("aria-label", $("star-btn").title);
-	$("star-btn").setAttribute("aria-pressed", on);
-}
-
-$("star-btn").addEventListener("click", () => toggleBookmark(activeTab));
-// Another window changed them.
+// Another window changed it.
 addEventListener("storage", (e) => {
-	if (e.key === "nova:bookmarks") renderBookmarks();
 	if (e.key === "nova:theme" && themesAllowed) applyTheme(readTheme());
 });
 
@@ -142,8 +105,7 @@ const COLORS = ["accent", "accent2", "bg", "panel"];
 const MAX_IMAGE_LENGTH = 1_200_000; // sites opened through Nova share this storage, so leave them room
 let themesAllowed = false;
 
-function readTheme() {
-	const saved = readSaved("nova:theme", {});
+function readTheme(saved = readSaved("nova:theme", {})) {
 	const theme = { ...THEMES.Nova, image: "", dim: 40 };
 	// Checked, because these end up inside CSS.
 	for (const name of COLORS) if (/^#[0-9a-f]{6}$/i.test(saved?.[name])) theme[name] = saved[name];

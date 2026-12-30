@@ -5,6 +5,10 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 	<title>Nova Proxy</title>
 	<link rel="stylesheet" href="/style.css" />
+	<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+	<link rel="apple-touch-icon" href="/icon-180.png" />
+	<link rel="manifest" href="/manifest.webmanifest" />
+	<meta name="theme-color" content="#0b0d17" />
 </head>
 <body>
 	<!-- Terms gate: shown until accepted. The proxy never initializes before this. -->
@@ -68,7 +72,7 @@
 	</div>
 
 	<header class="bar" id="bar" hidden>
-		<button class="logo" id="home-btn" title="Home">✦ Nova</button>
+		<button class="logo" id="home-btn" title="Home" aria-label="Home">✦<span> Nova</span></button>
 		<button class="icon" id="back-btn" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
 		<button class="icon" id="fwd-btn" title="Forward" aria-label="Forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
 		<button class="icon" id="reload-btn" title="Reload" aria-label="Reload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5"/></svg></button>
@@ -76,16 +80,25 @@
 			<input id="bar-input" type="text" placeholder="Search or enter a URL" autocomplete="off" spellcheck="false" />
 		</form>
 		<button class="icon star" id="star-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9L3.500 9.700l5.900-.800z"/></svg></button>
+		<button class="icon media-btn" id="media-btn" aria-label="Playing now" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v12M9 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM19 16a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z"/></svg></button>
 		<span id="data-left" class="data-left" hidden></span>
 		<button class="games-btn" data-games>Games</button>
 		<button class="sign-out" data-sign-out>Log out</button>
+		<button class="icon" id="menu-btn" aria-label="Menu" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5h.01M12 12h.01M12 19h.01"/></svg></button>
 	</header>
 
 	<!-- Members only: app.js shows this for member keys. -->
 	<nav id="tabs" class="tabs" hidden>
 		<div id="tab-list" class="tab-list" role="tablist" aria-label="Tabs"></div>
 		<button id="new-tab" class="new-tab" title="New tab" aria-label="New tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+		<button id="groups-btn" class="new-tab" title="Tab groups" aria-label="Tab groups"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16v11H4zM4 8V5h7v3"/></svg></button>
 	</nav>
+
+	<nav id="marks" class="marks" aria-label="Bookmarks bar" hidden>
+		<div id="marks-list" class="marks-list"></div>
+		<button type="button" id="marks-more" title="More bookmarks" aria-label="More bookmarks" aria-haspopup="menu" hidden>»</button>
+	</nav>
+	<div id="suggest" class="suggest" role="listbox" aria-label="Suggestions" hidden></div>
 
 	<p id="paused" class="notice paused" role="alert" hidden></p>
 	<p id="notice" class="notice" role="status" hidden>Still loading. This site may be slow, or may not work through Nova.</p>
@@ -111,6 +124,145 @@
 		</footer>
 	</main>
 
+	<!-- Nova's own pages, see pages.js -->
+	<section id="page-history" class="page" aria-labelledby="history-title" hidden>
+		<div class="page-in">
+			<header class="page-head"><h1 id="history-title">History</h1><button type="button" class="btn ghost" id="history-clear">Delete all</button></header>
+			<input id="history-search" class="search" type="search" placeholder="Search your history" aria-label="Search your history" autocomplete="off" />
+			<p class="hint">Saved on this computer only and never sent to Nova.</p>
+			<div id="history-list"></div>
+		</div>
+	</section>
+
+	<section id="page-downloads" class="page" aria-labelledby="downloads-title" hidden>
+		<div class="page-in">
+			<header class="page-head"><h1 id="downloads-title">Downloads</h1><button type="button" class="btn ghost" id="downloads-clear">Clear list</button></header>
+			<p class="hint">What you downloaded through Nova. The files are in your computer's Downloads folder, and clearing this list doesn't delete them.</p>
+			<div id="downloads-list"></div>
+		</div>
+	</section>
+
+	<section id="page-performance" class="page" aria-labelledby="performance-title" hidden>
+		<div class="page-in">
+			<header class="page-head"><h1 id="performance-title">Performance</h1></header>
+			<div id="stats" class="stats"></div>
+			<h2>Ping</h2>
+			<div id="ping-chart"></div>
+			<p id="ping-note" class="hint"></p>
+			<div id="load-times">
+				<h2>Open sites</h2>
+				<table class="facts"><thead><tr><th>Tab</th><th>Loaded in</th><th>Files</th><th>Size</th></tr></thead><tbody id="load-rows"></tbody></table>
+			</div>
+		</div>
+	</section>
+
+	<section id="page-settings" class="page" aria-labelledby="settings-title" hidden>
+		<div class="page-in">
+			<header class="page-head"><h1 id="settings-title">Settings</h1></header>
+			<div class="box" id="settings-look">
+				<h2>Look</h2>
+				<button type="button" class="btn ghost" data-run="customize">Colors and background picture</button>
+			</div>
+			<div class="box" id="settings-tabs">
+				<h2>Tabs</h2>
+				<label class="check"><input type="checkbox" id="settings-vertical" /> Vertical tabs, down the left side (not on phones)</label>
+			</div>
+			<div class="box" id="settings-bookmarks">
+				<h2>Bookmarks</h2>
+				<div id="bookmark-looks" class="looks" role="radiogroup" aria-label="How bookmarks look on the home screen"></div>
+				<label class="check"><input type="checkbox" id="settings-bar" /> Show the bookmarks bar under the address bar</label>
+			</div>
+			<div class="box">
+				<h2>History</h2>
+				<label class="check"><input type="checkbox" id="settings-history" /> Save my history and list of downloads on this computer</label>
+				<label class="check"><input type="checkbox" id="settings-searches" /> Suggest my past searches and sites when I click a search box</label>
+			</div>
+			<div class="box">
+				<h2>Shortcuts</h2>
+				<p id="settings-message" class="settings-message" role="status"></p>
+				<div id="shortcuts"></div>
+				<button type="button" class="btn ghost" id="settings-reset">Reset shortcuts</button>
+			</div>
+			<form class="box" id="wisp-form">
+				<h2>Wisp server</h2>
+				<p class="hint">Sites reach you through a Wisp server. If you have your own, put it here. Only use one you trust: whoever runs it can see which sites you open and your IP address.</p>
+				<div class="row">
+					<input id="wisp-input" class="search" type="text" placeholder="wss://example.com/wisp/" aria-label="Wisp server address" autocomplete="off" autocapitalize="off" spellcheck="false" />
+					<button class="btn ghost" id="wisp-save">Test and use</button>
+					<button type="button" class="btn ghost" id="wisp-reset" hidden>Use Nova's</button>
+				</div>
+				<p id="wisp-now" class="hint"></p>
+				<p id="wisp-message" class="settings-message" role="status"></p>
+			</form>
+			<div class="box">
+				<h2>Move my data</h2>
+				<p class="hint">Save your bookmarks, tabs, colors, settings and shortcuts as a file, and open it in Nova on another computer or browser. Your key and site logins are never in it.</p>
+				<label class="check"><input type="checkbox" id="export-history" checked /> Also export my history and list of downloads</label>
+				<div class="row">
+					<button type="button" class="btn ghost" id="export-btn">Export</button>
+					<button type="button" class="btn ghost" id="import-btn">Import a file</button>
+					<input type="file" id="import-file" accept=".json,application/json" hidden />
+				</div>
+				<p id="backup-message" class="settings-message" role="status"></p>
+			</div>
+			<form class="box" id="data-form">
+				<h2>Delete my data</h2>
+				<p class="hint">Everything here is stored on this computer only.</p>
+				<div class="data-kinds">
+					<label class="check"><input type="checkbox" name="history" /> History and top searches</label>
+					<label class="check"><input type="checkbox" name="downloads" /> List of downloads</label>
+					<label class="check"><input type="checkbox" name="bookmarks" /> Bookmarks</label>
+					<label class="check"><input type="checkbox" name="tabs" /> Pinned tabs and groups</label>
+					<label class="check"><input type="checkbox" name="look" /> Colors and picture</label>
+					<label class="check"><input type="checkbox" name="settings" /> Settings and shortcuts</label>
+					<label class="check"><input type="checkbox" name="sites" /> Site logins and data (logs you out of sites)</label>
+				</div>
+				<p id="data-message" class="settings-message" role="alert"></p>
+				<button class="btn danger">Delete</button>
+			</form>
+			<div class="box">
+				<h2>Nova</h2>
+				<div class="row">
+					<button type="button" class="btn ghost" data-run="tour">Take the tour</button>
+					<button type="button" class="btn ghost" id="settings-install" data-run="install">Install as an app</button>
+					<button type="button" class="btn ghost" data-run="blank-nova">Open in about:blank</button>
+					<a class="btn ghost" href="/versions.html" target="_blank" rel="noopener">What's new</a>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<section id="page-reader" class="page" aria-label="Reader mode" hidden>
+		<div class="page-in reader">
+			<header class="page-head"><span id="reader-info" class="hint"></span>
+				<button type="button" class="btn ghost" id="reader-smaller" aria-label="Smaller text">A−</button>
+				<button type="button" class="btn ghost" id="reader-bigger" aria-label="Bigger text">A+</button>
+				<button type="button" class="btn ghost" id="reader-close">Close</button>
+			</header>
+			<article id="reader-article"></article>
+		</div>
+	</section>
+
+	<section id="tools" class="tools" aria-label="Developer tools" hidden>
+		<header>
+			<button type="button" data-tool="console">Console</button>
+			<button type="button" data-tool="elements">Elements</button>
+			<button type="button" data-tool="network">Network</button>
+			<span class="gap"></span>
+			<button type="button" id="tools-pick">Pick an element</button>
+			<button type="button" id="tools-again">Refresh</button>
+			<button type="button" id="tools-close" aria-label="Close developer tools">×</button>
+		</header>
+		<div id="tools-console" class="tools-body">
+			<div id="tools-logs" class="logs"></div>
+			<label class="prompt"><span aria-hidden="true">›</span><input id="tools-input" type="text" aria-label="Run JavaScript in this site" placeholder="Run JavaScript in this site" autocomplete="off" spellcheck="false" /></label>
+			<p class="hint">Only paste code you understand. Someone else's could steal your account on this site.</p>
+		</div>
+		<div id="tools-elements" class="tools-body" hidden><div id="tools-tree" class="tree"></div><div id="tools-style" class="styles"></div></div>
+		<div id="tools-network" class="tools-body" hidden><table class="facts"><thead><tr><th>File</th><th>From</th><th>Status</th><th>Kind</th><th>Size</th><th>Time</th></tr></thead><tbody id="tools-files"></tbody></table></div>
+	</section>
+	<div id="tools-outline" class="tools-outline" hidden></div>
+
 	<button id="empty-pane" class="empty-pane" hidden>Click here to use this side</button>
 
 	<div id="frames"></div>
@@ -123,7 +275,7 @@
 		<form id="sign-out-form">
 			<h2>Log out of Nova?</h2>
 			<p>This closes your tabs and logs you out of sites you opened through Nova.</p>
-			<label class="check"><input type="checkbox" id="sign-out-forget" /> Also delete my bookmarks, pinned tabs and theme from this computer. Choose this if other people use it.</label>
+			<label class="check"><input type="checkbox" id="sign-out-forget" /> Also delete my history, bookmarks, saved tabs and settings from this computer. Choose this if other people use it.</label>
 			<div class="dialog-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">Log out</button></div>
 		</form>
 	</dialog>
@@ -133,8 +285,42 @@
 		<div id="news" class="news-list" tabindex="0" aria-labelledby="news-title"></div>
 		<div class="dialog-actions">
 			<a class="btn ghost" href="/versions.html" target="_blank" rel="noopener">All versions</a>
+			<button type="button" class="btn ghost" id="news-tour">Take the tour</button>
 			<button type="button" class="btn primary" data-close autofocus>Got it</button>
 		</div>
+	</dialog>
+
+	<dialog id="import-dialog" class="dialog" aria-labelledby="import-title">
+		<h2 id="import-title">Import this file?</h2>
+		<p>It has:</p>
+		<ul id="import-list"></ul>
+		<p class="hint">"Add" keeps your lists and adds the file's. "Replace" swaps them for the file's. Colors, settings and shortcuts come from the file either way. Nova reloads afterwards.</p>
+		<p id="import-tabs" class="hint" hidden></p>
+		<p id="import-error" class="status" role="alert"></p>
+		<div class="dialog-actions">
+			<button type="button" class="btn ghost" data-close>Cancel</button>
+			<button type="button" class="btn ghost" id="import-replace">Replace</button>
+			<button type="button" class="btn primary" id="import-add" autofocus>Add</button>
+		</div>
+	</dialog>
+
+	<dialog id="tour-dialog" class="dialog tour" aria-labelledby="tour-title" aria-describedby="tour-body">
+		<div id="tour-light" class="tour-light" hidden></div>
+		<div class="tour-card">
+		<h2 id="tour-title"></h2>
+		<div id="tour-body"></div>
+		<div class="tour-foot">
+			<span id="tour-count" class="hint"></span>
+			<button type="button" class="btn ghost" id="tour-skip" data-close>Skip</button>
+			<button type="button" class="btn ghost" id="tour-back">Back</button>
+			<button type="button" class="btn primary" id="tour-next">Next</button>
+		</div>
+		</div>
+	</dialog>
+
+	<dialog id="palette-dialog" class="dialog palette" aria-label="Command palette">
+		<input id="palette-input" type="text" placeholder="Type a command, tab, site or search" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-label="Command palette" autocomplete="off" spellcheck="false" autofocus />
+		<div id="palette-list" role="listbox"></div>
 	</dialog>
 
 	<dialog id="bug-dialog" class="dialog">
@@ -185,7 +371,19 @@
 	<script src="/reconnect.js" defer></script>
 	<script src="/version-notes.js" defer></script>
 	<script src="/ui.js" defer></script>
+	<script src="/bookmarks.js" defer></script>
+	<script src="/history.js" defer></script>
 	<script src="/tabs.js" defer></script>
+	<script src="/sound.js" defer></script>
+	<script src="/pages.js" defer></script>
+	<script src="/shortcuts.js" defer></script>
+	<script src="/menu.js" defer></script>
+	<script src="/suggest.js" defer></script>
+	<script src="/wisp.js" defer></script>
+	<script src="/backup.js" defer></script>
+	<script src="/tour.js" defer></script>
+	<script src="/reader.js" defer></script>
+	<script src="/devtools.js" defer></script>
 	<script src="/new-year.js" defer></script>
 	<script src="/app.js" defer></script>
 </body>

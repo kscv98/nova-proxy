@@ -69,8 +69,10 @@ class ReconnectingTransport {
 	// "Connect" errors happen before the request is sent, so repeating is safe.
 	static NOT_SENT = /legacy::Error\(Connect/;
 
-	constructor(create, { retryDelays = [250, 1000, 3000], silentMs = 5000, sockets = null, viewport = () => ({ width: innerWidth, height: innerHeight }) } = {}) {
+	constructor(create, { canStartWithout = () => false, lostMessage = () => "Lost the connection to the Nova server. Reload the page to try again.", retryDelays = [250, 1000, 3000], silentMs = 5000, sockets = null, viewport = () => ({ width: innerWidth, height: innerHeight }) } = {}) {
 		this.create = create; // () => a new, uninitialized transport
+		this.canStartWithout = canStartWithout;
+		this.lostMessage = lostMessage;
 		this.retryDelays = retryDelays;
 		this.silentMs = silentMs;
 		this.sockets = sockets; // from watchSockets()
@@ -107,7 +109,9 @@ class ReconnectingTransport {
 	}
 
 	async init() {
-		await this.open();
+		if (!this.canStartWithout()) return void await this.open();
+		// Requests try again by themselves, so don't hold everything up for this.
+		this.open().catch(() => {});
 	}
 
 	async request(remote, method, body, headers, signal) {
@@ -146,7 +150,7 @@ class ReconnectingTransport {
 					!(body instanceof ReadableStream) &&
 					(ReconnectingTransport.NOT_SENT.test(text) || method === "GET" || method === "HEAD");
 				if (signal?.aborted || !repeatable || tries >= this.retryDelays.length) {
-					throw new Error("Lost the connection to the Nova server. Reload the page to try again.", { cause: err });
+					throw new Error(this.lostMessage(), { cause: err });
 				}
 				await new Promise((resolve) => setTimeout(resolve, this.retryDelays[tries]));
 			}

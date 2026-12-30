@@ -17,9 +17,18 @@ function allowTabs() {
 	tabsAllowed = true;
 	document.body.classList.add("has-tabs");
 	$("tabs").hidden = false;
+	applyVertical();
 	renderTabs();
 	restorePins();
 }
+
+// Tabs down the left side instead of on top. A phone has no room for that.
+const narrow = matchMedia("(max-width: 700px)");
+function applyVertical() {
+	document.body.classList.toggle("vertical", tabsAllowed && readSettings().vertical && !narrow.matches);
+	if (tabsAllowed) renderTabs();
+}
+narrow.addEventListener("change", applyVertical);
 
 // options: after (the tab to put it next to), group, background (don't switch to it).
 function openTab(url = null, { after = null, group = null, background = false } = {}) {
@@ -34,7 +43,13 @@ function openTab(url = null, { after = null, group = null, background = false } 
 		iframe,
 		frame: controller.createFrame(iframe),
 		client: null, // Scramjet's half inside the current page
-		home: true, // showing Nova's home screen instead of a site
+		home: true, // showing something of Nova's instead of a site
+		page: "", // which nova:// page, or "" for the home screen; see pages.js
+		under: false, // a site is open underneath that page
+		media: new Set(), // players that have played, see menu.js
+		muted: false, // see sound.js
+		volumes: [],
+		logs: [], // what the site logged, see devtools.js
 		address: "",
 		title: "",
 		icon: "", // the site's own icon, loaded through Nova
@@ -44,6 +59,7 @@ function openTab(url = null, { after = null, group = null, background = false } 
 		asleep: false, // a pinned tab from last time that hasn't loaded yet
 		loading: false,
 		slow: false,
+		visited: null, // its latest entry in the history
 		timers: [],
 	};
 	tab.onLeave = () => startLoading(tab);
@@ -54,18 +70,23 @@ function openTab(url = null, { after = null, group = null, background = false } 
 	// site's address. Both also run for frames inside the site; skip those.
 	const { Tap } = $scramjet;
 	Tap.tap(tab.frame.hooks.init.pre, ({ window: page, isTopLevel }) => {
-		if (isTopLevel) watchPage(tab, page);
+		if (isTopLevel) { watchPage(tab, page); watchConsole(tab, page); }
+		else page.addEventListener("keydown", onShortcut, true);
+		watchMedia(tab, page);
+		watchLinks(page);
 	});
 	Tap.tap(tab.frame.hooks.init.post, ({ client, isTopLevel }) => {
 		if (!isTopLevel) return;
 		tab.client = client;
 		syncAddress(tab);
 	});
+	watchDownloads(tab);
 	iframe.addEventListener("load", () => {
 		watchPage(tab, iframe.contentWindow); // pages without hooks, such as images
 		syncAddress(tab);
 		stopLoading(tab);
 		updateTitle(tab);
+		recordVisit(tab);
 		maybeShowDataLeft();
 	});
 
@@ -81,6 +102,11 @@ function openTab(url = null, { after = null, group = null, background = false } 
 function closeTab(tab) {
 	const index = tabs.indexOf(tab);
 	if (index < 0) return;
+	const address = siteOf(tab);
+	if (address || (tab.page && tab.page !== "reader")) {
+		closedTabs.push({ address, page: tab.page, index, group: tab.group });
+		if (closedTabs.length > MAX_CLOSED) closedTabs.shift();
+	}
 	stopLoading(tab);
 	tabs.splice(index, 1);
 	tab.iframe.remove();
@@ -94,6 +120,24 @@ function closeTab(tab) {
 	else { layout(); renderTabs(); }
 }
 
+// Only until Nova is reloaded.
+const MAX_CLOSED = 25;
+const closedTabs = [];
+function reopenTab() {
+	const last = closedTabs.at(-1);
+	if (!last) return toast("No closed tabs to reopen.");
+	if (tabs.length >= MAX_TABS) return openTab(); // says why not
+	closedTabs.pop();
+	if (!last.address) return openPage(last.page);
+	const group = allGroups().includes(last.group) ? last.group : null;
+	const tab = openTab(last.address, { group });
+	if (!tab) return;
+	tabs.splice(tabs.indexOf(tab), 1);
+	tabs.splice(Math.min(last.index, tabs.length), 0, tab);
+	sortTabs();
+	renderTabs();
+}
+
 // After closing: the next tab that isn't inside a collapsed group.
 function nearestShown(index) {
 	const shown = (tab) => !tab.group?.collapsed;
@@ -104,14 +148,14 @@ function switchTo(tab) {
 	closeGames();
 	if (tab.group) tab.group.collapsed = false;
 	activate(tab);
-	if (tab.home) $("home-input").focus();
+	if (tab.home && !tab.page) $("home-input").focus();
 }
 
 // The active tab is the one the address bar controls.
 function activate(tab) {
 	activeTab = tab;
 	layout();
-	$("bar-input").value = tab.home ? "" : tab.address;
+	$("bar-input").value = shownAddress(tab);
 	renderLoading();
 	renderTabs();
 	renderStar();
@@ -134,9 +178,11 @@ function layout() {
 		tab.iframe.classList.toggle("focused", isSplit && tab === activeTab);
 	}
 	// There is one home screen. If both sides are new tabs, the active one gets it.
-	const homeTab = activeTab.home ? activeTab : shown.find((tab) => tab.home);
-	const emptyTab = isSplit && shown.every((tab) => tab.home) ? shown.find((tab) => tab !== homeTab) : null;
-	for (const [node, tab] of [[$("home"), homeTab], [$("empty-pane"), emptyTab]]) {
+	const onHome = (tab) => tab.home && !tab.page;
+	const homeTab = onHome(activeTab) ? activeTab : shown.find(onHome);
+	const emptyTab = isSplit && shown.every(onHome) ? shown.find((tab) => tab !== homeTab) : null;
+	const pages = Object.keys(PAGES).map((name) => [$("page-" + name), shown.find((tab) => tab.page === name)]);
+	for (const [node, tab] of [[$("home"), homeTab], [$("empty-pane"), emptyTab], ...pages]) {
 		node.hidden = !tab;
 		node.classList.toggle("pane-a", isSplit && tab === shown[0]);
 		node.classList.toggle("pane-b", isSplit && tab === shown[1]);
@@ -144,6 +190,8 @@ function layout() {
 	}
 	$("divider").hidden = !isSplit;
 	document.body.classList.toggle("split", isSplit);
+	// An about:blank window with one site shows only that, until they open more.
+	document.body.classList.toggle("bare", Boolean(embedded?.bare) && tabs.length === 1 && !activeTab.home);
 }
 
 function splitWith(tab) {
@@ -166,7 +214,7 @@ function endSplit() {
 }
 
 // Clicking either side makes it the active one. Sites do this through tab.onTouch.
-const homeSide = () => split?.includes(activeTab) && !activeTab.home && split.find((tab) => tab.home);
+const homeSide = () => split?.includes(activeTab) && !(activeTab.home && !activeTab.page) && split.find((tab) => tab.home && !tab.page);
 for (const type of ["pointerdown", "focusin"]) $("home").addEventListener(type, () => { const tab = homeSide(); if (tab) activate(tab); });
 $("empty-pane").addEventListener("click", () => switchTo(split.find((tab) => tab !== activeTab)));
 
@@ -184,8 +232,8 @@ $("divider").addEventListener("pointerdown", (e) => {
 });
 $("divider").addEventListener("pointermove", (e) => {
 	if (!$("divider").hasPointerCapture(e.pointerId)) return;
-	const top = $("divider").parentElement.getBoundingClientRect().top;
-	resizeSplit(stacked.matches ? ((e.clientY - top) / (innerHeight - top)) * 100 : (e.clientX / innerWidth) * 100);
+	const area = $("divider").parentElement.getBoundingClientRect();
+	resizeSplit(stacked.matches ? ((e.clientY - area.top) / area.height) * 100 : ((e.clientX - area.left) / area.width) * 100);
 });
 $("divider").addEventListener("lostpointercapture", () => document.body.classList.remove("resizing"));
 $("divider").addEventListener("dblclick", () => resizeSplit(50));
@@ -227,8 +275,48 @@ function setGroup(tab, group) {
 	renderTabs();
 }
 
+function groupInNew(tab) {
+	setGroup(tab, newGroup());
+	const { left, bottom } = tab.group.chip.getBoundingClientRect();
+	groupMenu(tab.group, left, bottom + 4); // name it straight away
+}
+
+// For the shortcuts. Hiding a group moves to another tab, so remember which one it was.
+let lastHidden = null;
+function toggleCurrentGroup() {
+	const groups = allGroups();
+	const group = activeTab.group ?? (groups.includes(lastHidden) ? lastHidden : groups[0]);
+	if (group) toggleGroup(group);
+	else toast("There are no tab groups yet.");
+}
+function nextGroup() {
+	const groups = allGroups();
+	const group = groups[(groups.indexOf(activeTab.group) + 1) % groups.length];
+	if (group) switchTo(tabs.find((tab) => tab.group === group));
+	else toast("There are no tab groups yet.");
+}
+// Skips tabs inside a hidden group, like the arrows you'd expect from the strip.
+function stepTab(step) {
+	const shown = tabs.filter((tab) => !tab.group?.collapsed);
+	switchTo(shown[(shown.indexOf(activeTab) + step + shown.length) % shown.length]);
+}
+
+$("groups-btn").addEventListener("click", () => {
+	const { left, bottom } = $("groups-btn").getBoundingClientRect();
+	const groups = allGroups();
+	openMenu(left, bottom + 4, [
+		{ label: "New group with this tab", action: () => groupInNew(activeTab) },
+		...(groups.length ? [null] : []),
+		...groups.map((group) => {
+			const members = tabs.filter((tab) => tab.group === group);
+			return { label: `${group.name || "Group"} (${members.length})`, color: group.color, action: () => switchTo(members[0]) };
+		}),
+	]);
+});
+
 function toggleGroup(group) {
 	group.collapsed = !group.collapsed;
+	if (group.collapsed) lastHidden = group;
 	if (group.collapsed && activeTab.group === group) {
 		const other = tabs.find((tab) => !tab.group?.collapsed);
 		if (other) switchTo(other);
@@ -258,29 +346,45 @@ function groupMenu(group, x, y) {
 	name.select();
 }
 
-// Pinned tabs come back next time. They load only when opened, to save data.
+// Pinned tabs and groups come back next time. They load only when opened, to save data.
 let pinsRestored = false;
 let savedPins = "";
 function savePins() {
-	if (!pinsRestored || embeddedTarget !== null) return;
-	const pins = tabs.filter((tab) => tab.pinned && !tab.home).map(({ address, title }) => ({ address, title }));
-	const text = JSON.stringify(pins);
+	if (!pinsRestored || embedded) return;
+	const list = (wanted) => tabs.filter((tab) => siteOf(tab) && wanted(tab)).map(({ address, title, muted }) => ({ address, title, ...(muted && { muted }) }));
+	const pins = list((tab) => tab.pinned);
+	const groups = allGroups()
+		.map((group) => ({ name: group.name, color: group.color, collapsed: group.collapsed, tabs: list((tab) => tab.group === group) }))
+		.filter((group) => group.tabs.length);
+	const text = JSON.stringify([pins, groups]);
 	if (text === savedPins) return;
 	savedPins = text;
 	save("nova:pins", pins);
+	save("nova:groups", groups);
 }
 
 // Needs both the controller and the server's word that this is a member.
 function restorePins() {
 	if (pinsRestored || !tabsAllowed || !tabs.length) return;
 	pinsRestored = true;
-	if (embeddedTarget !== null) return;
-	const pins = readSaved("nova:pins", []);
-	for (const pin of Array.isArray(pins) ? pins.slice(0, MAX_TABS - 1) : []) {
-		if (!isWebAddress(pin?.address)) continue;
-		const tab = openTab(null, { background: true });
-		if (!tab) break;
-		Object.assign(tab, { home: false, asleep: true, pinned: true, address: pin.address, title: String(pin.title ?? "").slice(0, 200) });
+	if (embedded) return;
+	const asList = (value) => Array.isArray(value) ? value : [];
+	const pins = asList(readSaved("nova:pins", []));
+	const groups = asList(readSaved("nova:groups", []));
+	const restore = (list, group) => {
+		for (const saved of asList(list)) {
+			if (tabs.length >= MAX_TABS || !isWebAddress(saved?.address)) continue;
+			const tab = openTab(null, { background: true, group });
+			Object.assign(tab, { home: false, asleep: true, pinned: !group, address: saved.address, title: String(saved.title ?? "").slice(0, 200), muted: saved.muted === true });
+		}
+	};
+	restore(pins, null);
+	for (const saved of groups) {
+		const group = newGroup();
+		group.name = String(saved?.name ?? "").slice(0, 24);
+		if (GROUP_COLORS.includes(saved?.color)) group.color = saved.color; // it ends up inside CSS
+		group.collapsed = saved?.collapsed === true;
+		restore(saved?.tabs, group);
 	}
 	sortTabs();
 	renderTabs();
@@ -296,7 +400,7 @@ function wake(tab) {
 // ---------------------------------------------------------------------------
 // Right-click menu on a tab
 // ---------------------------------------------------------------------------
-const duplicateTab = (tab) => openTab(tab.home ? null : tab.address, { after: tab, group: tab.group });
+const duplicateTab = (tab) => openTab(siteOf(tab) || null, { after: tab, group: tab.group });
 
 function closeRight(tab) {
 	const right = tabs.slice(tabs.indexOf(tab) + 1).filter((other) => !other.pinned);
@@ -304,42 +408,20 @@ function closeRight(tab) {
 	right.forEach(closeTab);
 }
 
-// A window with Nova inside, opened on this tab's site. It runs on its own, so it
-// keeps working when this page closes. The address goes after "#", which browsers
-// don't send to the server.
-function openInBlank(tab) {
-	const page = open("about:blank", "_blank");
-	if (!page) return toast("Your browser blocked the new window. Allow pop-ups for Nova and try again.");
-	page.document.title = "about:blank";
-	page.document.body.style.cssText = "margin:0;overflow:hidden;background:#0b0d17";
-	const frame = page.document.createElement("iframe");
-	frame.style.cssText = "display:block;width:100vw;height:100vh;border:0";
-	frame.allow = "autoplay; fullscreen; gamepad; clipboard-write";
-	frame.src = `${location.origin}/#open=${encodeURIComponent(tab.home ? "" : tab.address)}`;
-	page.document.body.append(frame);
-}
-// Set when this page is that Nova. Only our own pages can put Nova in a frame.
-const embeddedTarget = parent !== window && location.hash.startsWith("#open=") ? (() => {
-	try { return decodeURIComponent(location.hash.slice(6)); } catch { return ""; }
-})() : null;
-
 function tabMenu(tab, x, y) {
 	const isSplit = Boolean(split?.includes(tab));
 	const right = tabs.slice(tabs.indexOf(tab) + 1).some((other) => !other.pinned);
 	const full = tabs.length >= MAX_TABS;
 	openMenu(x, y, [
-		{ label: "Duplicate", action: () => duplicateTab(tab), disabled: full },
+		{ label: "Duplicate", action: () => duplicateTab(tab), disabled: full || (Boolean(tab.page) && !tab.under) },
+		{ label: tab.muted ? "Unmute tab" : "Mute tab", action: () => setMuted(tab, !tab.muted), disabled: !siteOf(tab) },
 		{ label: tab.pinned ? "Unpin" : "Pin", action: () => setPinned(tab, !tab.pinned) },
 		isSplit ? { label: "Close split view", action: endSplit }
 			: { label: tab === activeTab ? "Split view" : "Split view with open tab", action: () => splitWith(tab), disabled: full && tabs.length === 1 },
-		{ label: "Open in about:blank", action: () => openInBlank(tab) },
+		{ label: "Open only this tab in about:blank", action: () => openInBlank(tab), disabled: !siteOf(tab) },
 		{ label: !tab.home && isBookmarked(tab.address) ? "Remove bookmark" : "Bookmark", action: () => toggleBookmark(tab), disabled: tab.home },
 		null,
-		{ label: "Add to new group", action: () => {
-			setGroup(tab, newGroup());
-			const { left, bottom } = tab.group.chip.getBoundingClientRect();
-			groupMenu(tab.group, left, bottom + 4); // name it straight away
-		} },
+		{ label: "Add to new group", action: () => groupInNew(tab) },
 		...allGroups().filter((group) => group !== tab.group).map((group) => ({ label: `Add to "${group.name || "Group"}"`, action: () => setGroup(tab, group) })),
 		...(tab.group ? [{ label: "Remove from group", action: () => {
 			// Put it after the group, or it would split the group in two.
@@ -357,27 +439,33 @@ function tabMenu(tab, x, y) {
 // Drawing the tabs
 // ---------------------------------------------------------------------------
 function tabLabel(tab) {
-	if (tab.home) return "New tab";
+	if (tab.page && tab.page !== "reader") return PAGES[tab.page].title;
+	if (tab.home && !tab.page) return "New tab";
 	if (tab.title) return tab.title;
 	try { return new URL(tab.address).hostname; } catch { return "Loading…"; }
 }
 
-// The page gives us the site's real address for its icon. Always send that through
-// Nova: loading it directly would contact the site from the user's own connection.
-function findIcon(tab, page) {
-	const href = page.querySelector('link[rel~="icon" i]')?.getAttribute("href") || "/favicon.ico";
-	if (href.startsWith("data:image/")) return href;
-	const proxied = new URL(tab.frame.prefix, location.href).href;
-	const url = new URL(href, tab.address);
-	if (url.href.startsWith(proxied) || href.startsWith(tab.frame.prefix)) return new URL(href, location.href).href;
-	return /^https?:$/.test(url.protocol) ? proxied + encodeURIComponent(url.href) : "";
+// An address on the site, sent through Nova: loading it directly would contact the
+// site from the user's own connection.
+function proxied(tab, href) {
+	if (!href || href.startsWith("data:image/")) return href;
+	const ours = new URL(tab.frame.prefix, location.href).href;
+	try {
+		const url = new URL(href, tab.address);
+		if (url.href.startsWith(ours) || href.startsWith(tab.frame.prefix)) return new URL(href, location.href).href;
+		return /^https?:$/.test(url.protocol) ? ours + encodeURIComponent(url.href) : "";
+	} catch {
+		return "";
+	}
 }
+const findIcon = (tab, page) => proxied(tab, page.querySelector('link[rel~="icon" i]')?.getAttribute("href") || "/favicon.ico");
 
 function updateTitle(tab) {
 	if (tab.home || tab.loading || tab.asleep) return;
 	try {
 		const page = tab.iframe.contentDocument;
 		const title = page?.title?.trim() ?? "";
+		if (page) saveIcon(tab);
 		const icon = tabsAllowed && page ? findIcon(tab, page) : "";
 		if (title === tab.title && icon === tab.icon) return;
 		tab.title = title;
@@ -393,7 +481,9 @@ function makeTabButton(tab) {
 	const button = make("button", "tab", { draggable: true });
 	button.setAttribute("role", "tab");
 	const close = make("span", "tab-close", { textContent: "×", title: "Close tab" });
-	button.append(make("span", "tab-icon"), make("span", "tab-title"), close);
+	const speaker = make("span", "tab-sound", { hidden: true });
+	speaker.addEventListener("click", (e) => { e.stopPropagation(); setMuted(tab, !tab.muted); });
+	button.append(make("span", "tab-icon"), make("span", "tab-title"), speaker, close);
 
 	close.addEventListener("click", (e) => { e.stopPropagation(); closeTab(tab); });
 	button.addEventListener("click", () => switchTo(tab));
@@ -406,8 +496,9 @@ function makeTabButton(tab) {
 	button.addEventListener("auxclick", (e) => { if (e.button === 1) closeTab(tab); }); // middle click
 	button.addEventListener("mousedown", (e) => { if (e.button === 1) e.preventDefault(); }); // no scroll circle
 	button.addEventListener("keydown", (e) => {
-		const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+		const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
 		if (step) {
+			e.preventDefault();
 			switchTo(tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length]);
 			activeTab.button.focus();
 		} else if (e.key === "Delete") closeTab(tab);
@@ -425,9 +516,10 @@ function makeTabButton(tab) {
 		e.preventDefault();
 		if (draggedTab === tab || draggedTab.pinned !== tab.pinned) return;
 		// Wait until the pointer passes the middle, or tabs of different widths flicker.
-		const { left, width } = button.getBoundingClientRect();
+		const { left, top, width, height } = button.getBoundingClientRect();
 		const from = tabs.indexOf(draggedTab), to = tabs.indexOf(tab);
-		if ((from < to) !== (e.clientX > left + width / 2)) return;
+		const past = document.body.classList.contains("vertical") ? e.clientY > top + height / 2 : e.clientX > left + width / 2;
+		if ((from < to) !== past) return;
 		tabs.splice(to, 0, ...tabs.splice(from, 1));
 		draggedTab.group = tab.group; // dragging in or out of a group joins or leaves it
 		sortTabs();
@@ -492,7 +584,7 @@ function renderTabs() {
 		button.classList.toggle("in-group", Boolean(tab.group));
 		button.style.setProperty("--group", tab.group?.color ?? "");
 		button.hidden = Boolean(tab.group?.collapsed);
-		button.title = tab.home ? label : `${label}\n${tab.address}`;
+		button.title = !siteOf(tab) ? label : `${label}\n${tab.address}`;
 		button.setAttribute("aria-selected", tab === activeTab);
 		button.tabIndex = tab === activeTab ? 0 : -1; // arrow keys reach the others
 		button.querySelector(".tab-title").textContent = label;
@@ -505,10 +597,24 @@ function renderTabs() {
 		if (list.children[i] !== button) list.insertBefore(button, list.children[i] ?? null);
 	});
 	$("new-tab").disabled = tabs.length >= MAX_TABS;
+	renderSound();
 	savePins();
 	if (!draggedTab) activeTab?.button.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 // Sites change their title as they go (unread counts, video names).
-setInterval(() => { if (tabsAllowed && !document.hidden) tabs.forEach(updateTitle); }, 2000);
+// Some also change their address without loading a new page.
+setInterval(() => {
+	if (document.hidden) return;
+	for (const tab of tabs) {
+		if (tab.home || tab.loading || tab.asleep) continue;
+		try {
+			if (tab.client?.global === tab.iframe.contentWindow && tab.client.url.href !== tab.address) syncAddress(tab);
+		} catch {
+			// Not readable right now.
+		}
+		updateTitle(tab);
+		recordVisit(tab);
+	}
+}, 2000);
 
