@@ -323,6 +323,7 @@ async function showDataLeft() {
 		const { type, memberUntil, paused, full, used, limit, resetsAt } = await res.json();
 		showPaused(paused);
 		if (type === "member") { allowTabs(); allowThemes(); }
+		showMembership(type, memberUntil);
 		const left = full ? 0 : Math.max(0, limit - used);
 		const badge = $("data-left");
 		// On a phone only the amount fits; the word "left" is dropped by CSS.
@@ -336,6 +337,22 @@ async function showDataLeft() {
 	} catch {
 		// Offline for a moment; the next check will catch up.
 	}
+}
+
+// On the home screen: when this person's membership ends. In the last few days
+// it stands out and includes the time of day.
+const DAY_MS = 24 * 60 * 60 * 1000;
+function showMembership(type, until) {
+	const line = $("membership");
+	line.hidden = type !== "member";
+	if (line.hidden) return;
+	const left = until - Date.now();
+	const soon = Boolean(until) && left <= 3 * DAY_MS;
+	line.classList.toggle("soon", soon);
+	if (!until) return void (line.textContent = "Member forever");
+	const [count, unit] = left > DAY_MS ? [Math.ceil(left / DAY_MS), "day"] : [Math.max(1, Math.ceil(left / (DAY_MS / 24))), "hour"];
+	const date = new Date(until).toLocaleString([], { dateStyle: "medium", ...(soon && { timeStyle: "short" }) });
+	line.textContent = `${soon ? "Membership ends" : "Member until"} ${date} · ${count} ${unit}${count === 1 ? "" : "s"} left`;
 }
 
 // The owner's safety net. Nobody can browse until it ends; check more often

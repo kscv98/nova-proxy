@@ -449,6 +449,11 @@ html, body {
 	color: var(--muted); background: var(--panel); border: 1px solid var(--border); border-radius: 999px;
 }
 .version-link:hover, .version-link:focus-visible { color: var(--text); border-color: var(--accent); outline: none; }
+.membership {
+	margin: 0; padding: 0.35rem 0.9rem; font-size: 0.85rem; text-align: center; text-wrap: balance;
+	color: var(--muted); background: var(--panel); border: 1px solid var(--border); border-radius: 999px;
+}
+.membership.soon { color: var(--text); border-color: #ffcf6b; }
 .versions { max-width: 760px; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
 .versions-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.5rem; }
 .versions h1 { margin: 0; font-size: 1.5rem; }
