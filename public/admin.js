@@ -320,7 +320,7 @@ function svg(tag, attributes) {
 // A small line of ping over time. The line breaks where no answer came.
 function pingCell(pings, now) {
 	const answered = pings.filter((p) => p.ms !== null).map((p) => p.ms);
-	if (!answered.length) return el("td", { className: "muted" }, pings.length ? "No answer" : "No data yet");
+	if (!answered.length) return el("td", { className: "muted" }, pings.length ? "No answer" : "No ping yet");
 
 	const W = 160, H = 32, PAD = 3, SPAN = 30 * 60 * 1000;
 	const worst = Math.max(...answered);
@@ -366,11 +366,16 @@ function personRow(person, { now }) {
 		? el("td", {}, el("span", { className: "blocked" }, "Blocked"))
 		: person.connections
 		? el("td", {}, el("span", { className: "online" }, "● Online"))
-		: el("td", { className: "muted" }, person.lastSeen ? `Last seen ${when(person.lastSeen)}` : "Never connected");
+		: person.lastSeen
+		? el("td", {}, "Offline", el("div", { className: "muted" }, `since ${when(person.lastSeen)}`))
+		: el("td", { className: "muted" }, "Never connected");
+	const from = [
+		person.source === "env" && "from .env",
+		person.source === "discord" && "Discord",
+		person.addedAt && `added ${new Date(person.addedAt).toLocaleDateString([], { month: "short", day: "numeric" })}`,
+	].filter(Boolean).join(" · ");
 	const name = el("td", {}, el("strong", {}, person.name));
-	if (person.source === "env") name.append(el("div", { className: "muted" }, "from .env"));
-	if (person.source === "discord") name.append(el("div", { className: "muted" }, "made in Discord"));
-	if (person.addedAt) name.append(el("div", { className: "muted" }, `added ${when(person.addedAt)}`));
+	if (from) name.append(el("div", { className: "muted", title: person.addedAt ? `Added ${endDate(person.addedAt)}` : "" }, from));
 	const last = el("td");
 	if (person.source) {
 		const button = el("button", { className: "btn danger", ariaLabel: `Remove ${person.name}` }, "Remove");

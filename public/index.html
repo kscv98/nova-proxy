@@ -151,20 +151,28 @@
 
 	<dialog id="theme-dialog" class="dialog">
 		<h2>Customize Nova</h2>
+		<h3>Theme</h3>
 		<div id="theme-presets" class="presets"></div>
+		<h3>Your own colors</h3>
 		<div class="colors">
 			<label>Main color <input type="color" id="theme-accent" /></label>
 			<label>Second color <input type="color" id="theme-accent2" /></label>
 			<label>Background <input type="color" id="theme-bg" /></label>
 			<label>Bars and boxes <input type="color" id="theme-panel" /></label>
 		</div>
-		<label for="theme-image">Background picture for the home screen</label>
-		<input type="file" id="theme-image" accept="image/*" />
-		<label for="theme-dim">Darken the picture</label>
-		<input type="range" id="theme-dim" min="0" max="90" />
+		<h3>Home screen picture</h3>
+		<label id="theme-picture" class="picture">
+			<input type="file" id="theme-image" accept="image/*" />
+			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.500 9h.01"/></svg>
+			<span id="theme-picture-text"></span>
+		</label>
+		<div id="theme-picture-tools" class="picture-tools" hidden>
+			<label for="theme-dim">Darken</label>
+			<input type="range" id="theme-dim" min="0" max="90" />
+			<button type="button" class="btn ghost" id="theme-no-image">Remove</button>
+		</div>
 		<p class="hint">Saved on this computer only. Pictures are never uploaded.</p>
-		<div class="dialog-actions">
-			<button type="button" class="btn ghost" id="theme-no-image">Remove picture</button>
+		<div class="dialog-actions split-actions">
 			<button type="button" class="btn ghost" id="theme-reset">Reset</button>
 			<button type="button" class="btn primary" data-close>Done</button>
 		</div>
@@ -178,6 +186,7 @@
 	<script src="/version-notes.js" defer></script>
 	<script src="/ui.js" defer></script>
 	<script src="/tabs.js" defer></script>
+	<script src="/new-year.js" defer></script>
 	<script src="/app.js" defer></script>
 </body>
 </html>

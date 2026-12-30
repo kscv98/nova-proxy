@@ -6,7 +6,7 @@
 "use strict";
 
 // What stays on this computer after logging out, unless the person says otherwise.
-const KEPT_KEYS = ["nova:bookmarks", "nova:pins", "nova:theme", "nova:seen-version"];
+const KEPT_KEYS = ["nova:bookmarks", "nova:pins", "nova:theme", "nova:seen-version", "nova:fireworks-off"];
 
 function readSaved(key, fallback) {
 	try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
@@ -175,9 +175,11 @@ function applyTheme(theme) {
 	set("--glow", `color-mix(in srgb, ${theme.accent} 22%, ${theme.bg})`);
 	set("--strip", `color-mix(in srgb, ${theme.bg} 80%, black)`);
 	$("home").classList.toggle("has-image", Boolean(theme.image));
-	$("home").style.backgroundImage = theme.image
-		? `linear-gradient(rgb(0 0 0 / ${theme.dim}%), rgb(0 0 0 / ${theme.dim}%)), url("${theme.image}")` : "";
+	$("home").style.backgroundImage = pictureOf(theme);
 }
+
+// The darkened picture, as CSS. Empty without one.
+const pictureOf = ({ image, dim }) => image ? `linear-gradient(rgb(0 0 0 / ${dim}%), rgb(0 0 0 / ${dim}%)), url("${image}")` : "";
 
 // Members only. Called when the server says this key is a member key.
 function allowThemes() {
@@ -197,7 +199,10 @@ function changeTheme(changes) {
 function showThemeSettings(theme) {
 	for (const name of COLORS) $("theme-" + name).value = theme[name];
 	$("theme-dim").value = theme.dim;
-	$("theme-dim").disabled = $("theme-no-image").disabled = !theme.image;
+	$("theme-picture-tools").hidden = !theme.image;
+	$("theme-picture").classList.toggle("has-picture", Boolean(theme.image));
+	$("theme-picture").style.backgroundImage = pictureOf(theme);
+	$("theme-picture-text").textContent = theme.image ? "Change picture" : "Choose a picture, or drop one here";
 	for (const button of $("theme-presets").children) {
 		button.setAttribute("aria-pressed", COLORS.every((name) => THEMES[button.dataset.theme][name] === theme[name]));
 	}
@@ -214,7 +219,10 @@ $("theme-presets").append(...Object.entries(THEMES).map(([name, colors]) => {
 }));
 for (const name of COLORS) $("theme-" + name).addEventListener("input", (e) => changeTheme({ [name]: e.target.value }));
 $("theme-dim").addEventListener("input", (e) => changeTheme({ dim: Number(e.target.value) }));
-$("theme-no-image").addEventListener("click", () => changeTheme({ image: "" }));
+$("theme-no-image").addEventListener("click", () => {
+	changeTheme({ image: "" });
+	$("theme-image").focus(); // the button just disappeared
+});
 $("theme-reset").addEventListener("click", () => changeTheme({ ...THEMES.Nova, image: "", dim: 40 }));
 $("customize-btn").addEventListener("click", () => {
 	showThemeSettings(readTheme());
@@ -236,16 +244,27 @@ async function shrinkImage(file) {
 	}
 	throw new Error("too big");
 }
-$("theme-image").addEventListener("change", async (e) => {
-	const [file] = e.target.files;
-	e.target.value = ""; // so the same file can be picked again
+async function usePicture(file) {
 	if (!file) return;
 	try {
 		changeTheme({ image: await shrinkImage(file) });
 	} catch {
 		toast("That picture couldn't be used. Try a JPG or PNG.");
 	}
+}
+$("theme-image").addEventListener("change", (e) => {
+	const [file] = e.target.files;
+	e.target.value = ""; // so the same file can be picked again
+	usePicture(file);
 });
+// Anywhere in the window counts, so a near miss doesn't open the picture instead of Nova.
+for (const type of ["dragover", "dragleave", "drop"]) {
+	$("theme-dialog").addEventListener(type, (e) => {
+		e.preventDefault();
+		$("theme-picture").classList.toggle("dropping", type === "dragover");
+		if (type === "drop") usePicture(e.dataTransfer.files[0]);
+	});
+}
 
 // ---------------------------------------------------------------------------
 // Bug reports

@@ -19,10 +19,12 @@
 
 * { box-sizing: border-box; }
 
+/* One glow at the top of the page. Only on html and no-repeat, or it starts
+   again every screen height on long pages. */
+html { background: radial-gradient(ellipse at top, var(--glow) 0%, var(--bg) 60%) no-repeat var(--bg); }
 html, body {
 	margin: 0;
 	height: 100%;
-	background: radial-gradient(ellipse at top, var(--glow) 0%, var(--bg) 60%);
 	color: var(--text);
 	font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
@@ -346,11 +348,30 @@ html, body {
 	width: 100%; padding: 0.6rem 0.8rem; font: inherit; resize: vertical;
 	color: var(--on-bg); background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
 }
-.dialog input[type="range"], .dialog input[type="file"] { width: 100%; accent-color: var(--accent); color: var(--muted); }
+.dialog { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+#theme-dialog h3 { margin: 1rem 0 0.45rem; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+.dialog input[type="range"] { width: 100%; accent-color: var(--accent); }
 .dialog .hint { color: var(--muted); font-size: 0.85rem; }
 .dialog .btn.ghost { color: var(--text); }
 .dialog .btn:disabled { opacity: 0.4; cursor: default; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.6rem; margin-top: 1.1rem; }
+.split-actions { justify-content: space-between; }
+/* The whole box is the file button; the browser's own one is hidden inside it. */
+.dialog .picture {
+	position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.4rem;
+	height: 96px; margin: 0; font-size: 0.88rem; color: var(--muted); cursor: pointer;
+	background: var(--bg) center / cover; border: 1.5px dashed var(--border); border-radius: 12px;
+}
+.picture input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.picture svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.dialog .picture:hover, .dialog .picture:focus-within, .dialog .picture.dropping { color: var(--on-bg); border-color: var(--accent); }
+.dialog .picture.has-picture { border-style: solid; }
+.picture.has-picture svg { display: none; }
+.picture.has-picture span { padding: 0.3rem 0.8rem; color: #fff; background: #000a; border-radius: 999px; }
+.picture-tools { display: flex; align-items: center; gap: 0.8rem; margin-top: 0.7rem; }
+.dialog .picture-tools label { margin: 0; }
+.picture-tools input { flex: 1; min-width: 0; }
+.picture-tools .btn { padding: 0.35rem 0.75rem; font-size: 0.88rem; }
 .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
 .preset {
 	display: flex; align-items: center; gap: 0.5rem; padding: 0.55rem 0.6rem;
@@ -358,9 +379,16 @@ html, body {
 }
 .preset[aria-pressed="true"] { border-color: var(--accent); }
 .preset-dot { width: 18px; height: 18px; border-radius: 50%; }
-.colors { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
-.colors label { display: flex; align-items: center; justify-content: space-between; }
-.colors input { width: 44px; height: 28px; padding: 0; background: none; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+.colors { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+.dialog .colors label {
+	display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin: 0; padding: 0.45rem 0.7rem;
+	border: 1px solid var(--border); border-radius: 10px; cursor: pointer;
+}
+.dialog .colors label:hover, .dialog .colors label:focus-within { border-color: var(--accent); }
+.colors input { flex: none; width: 26px; height: 26px; padding: 0; appearance: none; background: none; border: none; outline: none; cursor: pointer; }
+.colors input::-webkit-color-swatch-wrapper { padding: 0; }
+.colors input::-webkit-color-swatch { border: 2px solid var(--muted); border-radius: 50%; }
+.colors input::-moz-color-swatch { border: 2px solid var(--muted); border-radius: 50%; }
 
 /* ---------- home screen extras ---------- */
 .home-actions { display: flex; gap: 0.6rem; }
@@ -392,7 +420,7 @@ html, body {
 @media (hover: none) { .bookmark-remove { opacity: 1; } }
 
 /* ---------- admin page ---------- */
-.admin { max-width: 960px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+.admin { max-width: 1040px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
 .admin-head { display: flex; align-items: center; gap: 0.5rem; }
 .admin-head h1 { flex: 1; margin: 0; font-size: 1.5rem; }
 .admin a.btn { text-decoration: none; }
@@ -473,8 +501,30 @@ html, body {
 .news-list .version:last-child { border-bottom: none; padding-bottom: 0; }
 .news .btn { text-decoration: none; }
 .blocked { color: #ff8b8b; font-weight: 600; }
-.key-actions { display: flex; flex-direction: column; gap: 0.4rem; }
-.key-actions .btn { padding: 0.35rem 0.75rem; }
+/* The keys table: quiet controls that only stand out when you point at them. */
+.table-scroll { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+@media (max-width: 1000px) { #history td:last-child { white-space: normal; overflow-wrap: anywhere; min-width: 120px; } }
+.keys td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 130px; }
+.keys tbody tr:hover { background: #ffffff06; }
+.keys select { margin-left: -0.6rem; padding: 0.2rem 0.3rem; background: var(--panel); border-color: transparent; cursor: pointer; }
+.keys select:hover { border-color: var(--border); }
+.keys .length-btn { margin-top: 0; }
+.key-actions { display: flex; justify-content: flex-end; gap: 0.15rem; }
+.key-actions .btn { padding: 0.3rem 0.55rem; font-size: 0.88rem; border-color: transparent; }
+.key-actions .btn:hover, .key-actions .btn:focus-visible { background: var(--hover); outline: none; }
+.key-actions .btn.ghost:hover { color: var(--text); }
+/* No room for six columns: each key becomes a small card. */
+@media (max-width: 1000px) {
+	.keys, .keys tbody { display: block; }
+	.keys thead { display: none; }
+	.keys tr { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem 1rem; padding: 0.9rem; }
+	.keys tbody tr:first-child { border-top: none; }
+	.keys td { padding: 0; min-width: 0; }
+	.keys td:last-child { order: -1; }
+	.keys td:first-child { order: -2; }
+	.keys .spark { width: 100%; max-width: 160px; }
+	.keys td .muted { white-space: normal; }
+}
 
 /* ---------- sign-in card ---------- */
 .card {
@@ -498,3 +548,30 @@ html, body {
 .card .card-error:empty { display: none; }
 .card .or { display: flex; align-items: center; gap: 0.75rem; margin: 1.1rem 0; color: var(--muted); font-size: 0.85rem; }
 .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+
+/* ---------- New Year (new-year.js) ---------- */
+/* The fireworks sit behind the text but in front of a background picture. */
+.home, #access { position: relative; isolation: isolate; }
+.fireworks { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none; }
+.new-year { margin-top: -0.5rem; text-align: center; }
+.new-year p {
+	margin: 0; font-size: 0.8rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase;
+	background: linear-gradient(90deg, #ffd76a, #ff9d5c); -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.new-year.now p { font-size: 1.8rem; letter-spacing: normal; text-transform: none; }
+.countdown { display: flex; justify-content: center; gap: 0.5rem; margin-top: 0.6rem; }
+.countdown span {
+	width: 62px; padding: 0.45rem 0 0.4rem; font-size: 0.7rem; line-height: 1.3; color: var(--muted);
+	background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+}
+.countdown b { display: block; font-size: 1.35rem; font-variant-numeric: tabular-nums; color: var(--text); }
+.card .new-year { margin: -0.5rem 0 1.5rem; }
+.card .countdown span { background: var(--bg); }
+.fireworks-btn {
+	position: absolute; top: calc(var(--top) + 0.8rem); right: 1rem; padding: 0.25rem 0.5rem;
+	font: inherit; font-size: 0.78rem; color: var(--muted); background: none; border: none; border-radius: 6px; cursor: pointer;
+}
+.fireworks-btn:hover, .fireworks-btn:focus-visible { color: var(--text); background: var(--hover); outline: none; }
+#access .fireworks-btn, .split .fireworks-btn { top: 0.8rem; }
+.home.has-image .new-year { filter: drop-shadow(0 1px 4px #000c); }
+.home.has-image .fireworks-btn { color: #fff; }
