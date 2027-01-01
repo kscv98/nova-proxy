@@ -39,6 +39,7 @@ function showLogin(message = "") {
 	$("people").replaceChildren();
 	$("history").replaceChildren();
 	$("ai-key").value = "";
+	$("chat-list").replaceChildren();
 	$("admin").hidden = true;
 	$("login").hidden = false;
 	$("login-error").textContent = message;
@@ -201,7 +202,7 @@ function reset({ name, source, blocked }) {
 // ---------------------------------------------------------------------------
 // Customizing this page
 // ---------------------------------------------------------------------------
-const SECTION_NAMES = { safety: "Safety net", free: "Free version", bugs: "Bug reports", keys: "Keys", history: "History", ai: "Nova AI" };
+const SECTION_NAMES = { safety: "Safety net", free: "Free version", bugs: "Bug reports", keys: "Keys", history: "History", ai: "Nova AI", chat: "Chat" };
 const NORMAL_LOOK = { title: "", compact: false, colors: null, order: Object.keys(SECTION_NAMES), hidden: [] };
 let look = NORMAL_LOOK;
 let paused = false;
@@ -379,6 +380,70 @@ $("ai-remove").addEventListener("click", () => {
 	});
 });
 
+// ---------------------------------------------------------------------------
+// Chat
+// ---------------------------------------------------------------------------
+let chatOn = true;
+$("chat-switch").addEventListener("click", () => act(async () => {
+	const { status } = await api("/chat", "PUT", { on: !chatOn });
+	if (status !== 200) return "Couldn't change the chat.";
+}));
+$("chat-say-form").addEventListener("submit", (e) => {
+	e.preventDefault();
+	act(async () => {
+		const { status } = await api("/chat", "POST", { text: $("chat-say").value });
+		if (status !== 201) return "That can't be sent.";
+		$("chat-say").value = "";
+	});
+});
+
+const MUTES = [["Mute…", ""], ["for 10 minutes", 10], ["for an hour", 60], ["for a day", 1440], ["for a week", 10080], ["until I unmute", "forever"]];
+const chatPerson = (who) => "/chat/people/" + encodeURIComponent(who);
+function chatButton(text, label, id, run) {
+	const button = el("button", { className: "btn ghost", ariaLabel: label }, text);
+	button.dataset.name = id;
+	button.addEventListener("click", () => act(async () => {
+		const { status } = (await run()) ?? { status: 200 };
+		if (status !== 200 && status !== 404) return "That couldn't be saved.";
+	}));
+	return button;
+}
+
+function chatLine({ id, at, who, name, text, reports, hidden }, muted) {
+	const about = [who === null ? "You" : name, who !== null && `key: ${who}`, when(at), hidden && "hidden from the chat", reports && `${reports} report${reports === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
+	const actions = el("div", { className: "key-actions" });
+	if (reports) actions.append(chatButton("Keep", "Keep this message and clear its reports", id, () => api(`/chat/${id}/keep`, "POST")));
+	actions.append(chatButton("Delete", "Delete this message", id, () => api(`/chat/${id}`, "DELETE")));
+	if (who !== null) {
+		actions.append(chatButton("Delete all theirs", `Delete every message from ${name}`, id, async () => confirm(`Delete every chat message from ${name} (key: ${who})?`) ? api(chatPerson(who) + "/messages", "DELETE") : null));
+		if (!muted) {
+			const mute = el("select", { ariaLabel: `Mute ${name}` }, ...MUTES.map(([label, value]) => el("option", { value }, label)));
+			mute.dataset.name = id;
+			mute.addEventListener("change", () => act(async () => {
+				mute.blur();
+				const { status } = await api(chatPerson(who) + "/mute", "PUT", { minutes: mute.value === "forever" ? null : Number(mute.value) });
+				if (status !== 200) return `Couldn't mute ${name}.`;
+			}));
+			actions.append(mute);
+		}
+	}
+	return el("article", { className: `chat-line${reports ? " reported" : ""}` }, el("div", {}, el("div", { className: "muted" }, about), el("p", {}, text)), actions);
+}
+
+function drawChat({ chat }) {
+	chatOn = chat.on;
+	const reported = chat.messages.filter(({ reports }) => reports);
+	$("chat-reported").textContent = reported.length ? `${reported.length} reported` : "";
+	$("chat-switch").textContent = chat.on ? "Turn off the chat" : "Turn on the chat";
+	$("chat-say-form").hidden = !chat.on;
+	$("chat-status").textContent = chat.on ? `● On, for everyone with a key. ${chat.here} there now.` : "Off. Nobody can read or write.";
+	$("chat-muted").replaceChildren(...chat.muted.map(({ who, name, until }) => chatButton(`Unmute ${name ?? who} (${until ? `until ${when(until)}` : "no end"})`, `Unmute ${name ?? who}`, "mute:" + who, () => api(chatPerson(who) + "/mute", "PUT", { minutes: 0 }))));
+	const muted = new Set(chat.muted.map(({ who }) => who));
+	const { scrollTop } = $("chat-list");
+	$("chat-list").replaceChildren(...[...reported, ...chat.messages.filter(({ reports }) => !reports)].map((message) => chatLine(message, muted.has(message.who))));
+	$("chat-list").scrollTop = scrollTop;
+}
+
 function drawClaims({ removedClaims }) {
 	$("claims").hidden = !removedClaims.length;
 	$("claim-list").replaceChildren(...removedClaims.map(({ id, name }) => {
@@ -548,6 +613,9 @@ const EVENTS = {
 	"lockdown-started": (e) => `Paused everyone for ${e.minutes} min (${e.reason})`,
 	"safety-net": (e) => `Turned the safety net ${e.on ? "on" : "off"}`,
 	"ai-key": (e) => e.on ? "Changed the OpenAI key" : "Removed the OpenAI key",
+	"chat-switched": (e) => `Turned the chat ${e.on ? "on" : "off"}`,
+	"chat-muted": (e) => `Muted in the chat${e.minutes ? ` for ${duration(e.minutes * 60)}` : ""}`,
+	"chat-unmuted": () => "Unmuted in the chat",
 	"free-switched": (e) => `Turned the free version ${e.on ? "on" : "off"}`,
 	"free-paused": (e) => `Paused the free version for ${e.minutes} min (${e.reason})`,
 	"lockdown-ended": (e) => e.reason === "admin" ? "Ended the pause" : "Pause ended",
@@ -572,10 +640,11 @@ async function refresh() {
 	drawSafety(data);
 	drawFree(data);
 	drawBugs(data);
-	drawAi(data);
-	drawClaims(data);
 	const focused = document.activeElement?.dataset?.name;
 	const tag = document.activeElement?.tagName, label = document.activeElement?.ariaLabel;
+	drawAi(data);
+	drawChat(data);
+	drawClaims(data);
 	$("people").replaceChildren(...(data.people.length ? data.people.map((p) => personRow(p, data)) : [emptyRow(6, "No keys yet. Add one above.")]));
 	$("history").replaceChildren(...(data.history.length ? data.history.map(historyRow) : [emptyRow(3, "Nothing yet.")]));
 	// Put focus back on the same control after redrawing.

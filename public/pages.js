@@ -12,6 +12,7 @@ const PAGES = {
 	settings: { title: "Settings", render: () => renderSettings() },
 	performance: { title: "Performance", render: () => startMeasuring() },
 	ai: { title: "Nova AI", render: () => renderAi() },
+	chat: { title: "Chat", render: () => startChat() },
 	// Made from a site, so they can't be opened by typing nova://…
 	reader: { title: "Reader", render: () => {}, fromSite: true }, // drawn by reader.js, over the site it came from
 	source: { title: "Page source", render: () => {}, fromSite: true }, // drawn by page-menu.js
@@ -262,7 +263,7 @@ function renderPerformance() {
 // ---------------------------------------------------------------------------
 const DATA_KEYS = {
 	history: ["nova:history"], downloads: ["nova:downloads"], bookmarks: ["nova:bookmarks"], tabs: ["nova:pins", "nova:groups"],
-	look: ["nova:theme", "nova:profile", "nova:fireworks-off"], settings: ["nova:settings", "nova:wisp", "nova:sites"], ai: ["nova:ai-chat"], sites: [],
+	look: ["nova:theme", "nova:profile", "nova:fireworks-off"], settings: ["nova:settings", "nova:wisp", "nova:sites", "nova:chat-seen", "nova:chat-hidden"], ai: ["nova:ai-chat"], sites: [],
 };
 $("data-form").addEventListener("submit", async (e) => {
 	e.preventDefault();

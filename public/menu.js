@@ -11,7 +11,7 @@ const canUse = (action) => tabsAllowed || !action.members;
 // null is a line. Everything here is also in the command palette.
 const MENU = [
 	"new-tab", "reopen-tab", "new-group", null,
-	"ai", "history", "downloads", "performance", null,
+	"chat", "ai", "history", "downloads", "performance", null,
 	"bookmark", "bookmarks-bar", "mute", null,
 	"palette", "reader", "screenshot", "devtools", null,
 	"vertical", "customize", "blank-tab", "blank-nova", "install", null,

@@ -595,6 +595,13 @@ body { --room: calc(100% - var(--top) - var(--bottom)); }
 .look-sections .btn:disabled { opacity: 0.3; cursor: default; }
 
 .admin .ai-key { width: auto; max-width: none; flex-wrap: wrap; justify-content: flex-start; }
+.admin #chat-say-form { margin-top: 1rem; }
+.admin .chat-list { max-height: 420px; overflow-y: auto; margin-top: 1rem; }
+.admin .chat-line { display: flex; gap: 0.75rem; align-items: flex-start; justify-content: space-between; padding: 0.6rem 0; border-top: 1px solid var(--border); }
+.admin .chat-line > div:first-child { min-width: 0; }
+.admin .chat-line p { margin: 0.2rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.admin .chat-line.reported { border-left: 3px solid #ff7a7a; padding-left: 0.75rem; }
+@media (max-width: 600px) { .admin .chat-line { flex-direction: column; } }
 .admin .ai-key input { flex: 0 1 320px; min-width: 180px; }
 .admin .ai-key .btn { white-space: nowrap; }
 
@@ -804,6 +811,30 @@ body { --room: calc(100% - var(--top) - var(--bottom)); }
 .page .ai-box .btn.ghost { color: var(--text); }
 .page .ai-form .hint { margin: 0.5rem 0; font-size: 0.78rem; text-align: center; text-wrap: balance; }
 #ai-left { white-space: nowrap; }
+/* ---------- chat (shares the box at the bottom with Nova AI) ---------- */
+.page-head .hint { margin: 0; }
+.chat-messages { flex: 1; padding-bottom: 1rem; line-height: 1.5; overflow-wrap: anywhere; }
+.chat-empty { text-align: center; }
+.chat-message { display: grid; grid-template-columns: 36px 1fr auto; gap: 0 0.75rem; margin: 0 -0.6rem; padding: 0.55rem 0.6rem 0.1rem; border-radius: 10px; }
+.chat-message.joined { padding-top: 0.1rem; }
+.chat-message:hover, .chat-message:focus-within { background: var(--hover); }
+.chat-message .avatar { width: 36px; height: 36px; font-size: 1rem; }
+.chat-message.owner { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.chat-body { min-width: 0; }
+.chat-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; }
+.chat-name time, .chat-you { font-size: 0.78rem; color: color-mix(in srgb, var(--on-bg) 62%, var(--bg)); }
+.chat-tag { padding: 0.05rem 0.45rem; font-size: 0.72rem; color: var(--on-accent); background: var(--accent); border-radius: 99px; }
+.chat-text { margin: 0; white-space: pre-wrap; }
+.chat-more { align-self: start; min-width: 30px; height: 26px; font: inherit; line-height: 1; color: inherit; background: none; border: none; border-radius: 6px; opacity: 0; cursor: pointer; }
+.chat-message:hover .chat-more, .chat-more:focus-visible { opacity: 0.8; }
+.chat-more:hover { background: var(--hover); }
+@media (hover: none) { .chat-more { opacity: 0.6; } }
+.chat-join h2 { margin-top: 0.5rem; }
+.chat-join input { flex: 1; min-width: 0; padding: 0.5rem 0; font: inherit; color: var(--text); background: none; border: none; outline: none; }
+.ai-form .settings-message:empty { display: none; }
+.chat-newer { display: block; margin: 0 auto 0.5rem; padding: 0.35rem 0.9rem; font-size: 0.85rem; border-radius: 99px; }
+.chat-btn.unread::after { content: ""; display: inline-block; width: 8px; height: 8px; margin-left: 0.5rem; vertical-align: middle; background: var(--accent-2); border-radius: 50%; }
+
 .ai-problem { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin: 0 0 0.6rem; font-size: 0.92rem; }
 .ai-problem[hidden] { display: none; }
 .ai-problem .btn { padding: 0.3rem 0.7rem; }
@@ -903,6 +934,8 @@ body { --room: calc(100% - var(--top) - var(--bottom)); }
 .file-btn { position: relative; overflow: hidden; }
 .file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .file-btn:focus-within { border-color: var(--accent); }
+.check.engine { align-items: center; }
+.engine select { padding: 0.35rem 0.5rem; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
 .menu.page-menu { width: 300px; max-width: calc(100% - 8px); }
 .menu-note { margin: 0; padding: 0.6rem 0.8rem; font-size: 0.85rem; line-height: 1.45; color: var(--muted); }
 .menu.site-menu { width: 320px; max-width: calc(100% - 8px); }

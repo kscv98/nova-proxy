@@ -114,6 +114,7 @@
 		<div id="bookmarks" class="bookmarks" aria-label="Bookmarks"></div>
 		<div class="home-actions">
 			<button class="btn ghost" data-games>Games</button>
+			<button class="btn ghost chat-btn" id="chat-btn" hidden>Chat</button>
 			<button class="btn ghost" id="ai-btn" hidden>Nova AI</button>
 			<button class="btn ghost" id="customize-btn" hidden>Customize</button>
 		</div>
@@ -182,6 +183,38 @@
 		</div>
 	</section>
 
+	<section id="page-chat" class="page" aria-labelledby="chat-title" hidden>
+		<div class="page-in ai">
+			<header class="page-head">
+				<h1 id="chat-title">Chat</h1>
+				<span id="chat-here" class="hint"></span>
+				<button type="button" class="btn ghost" id="chat-unhide" hidden>Show hidden people</button>
+				<button type="button" class="btn ghost" id="chat-rename" hidden></button>
+			</header>
+			<p id="chat-closed" class="hint" role="status" hidden></p>
+			<div id="chat-messages" class="chat-messages" role="log" aria-label="Messages" hidden></div>
+			<form id="chat-join" class="ai-form chat-join" hidden>
+				<h2>Pick a chat name</h2>
+				<div class="ai-box">
+					<input id="chat-name" type="text" maxlength="20" placeholder="Chat name" aria-label="Chat name" autocomplete="off" spellcheck="false" required />
+					<button type="button" class="btn ghost" id="chat-rename-cancel" hidden>Cancel</button>
+					<button class="btn primary">Use this name</button>
+				</div>
+				<p id="chat-join-problem" class="settings-message" role="alert"></p>
+				<p class="hint">Everyone with a key can read the chat. Be kind, and don't share your real name, school, address, passwords or key. The owner can see which key wrote a message.</p>
+			</form>
+			<form id="chat-form" class="ai-form" hidden>
+				<button type="button" id="chat-newer" class="btn primary chat-newer" hidden>New messages ↓</button>
+				<p id="chat-problem" class="settings-message" role="alert"></p>
+				<div class="ai-box">
+					<textarea id="chat-input" rows="1" maxlength="500" placeholder="Message everyone" aria-label="Message everyone"></textarea>
+					<button class="btn primary" id="chat-send">Send</button>
+				</div>
+				<p class="hint">Everyone with a key can read this. Messages disappear after a week.</p>
+			</form>
+		</div>
+	</section>
+
 	<section id="page-settings" class="page" aria-labelledby="settings-title" hidden>
 		<div class="page-in">
 			<header class="page-head"><h1 id="settings-title">Settings</h1></header>
@@ -197,6 +230,11 @@
 				<h2>Bookmarks</h2>
 				<div id="bookmark-looks" class="looks" role="radiogroup" aria-label="How bookmarks look on the home screen"></div>
 				<label class="check"><input type="checkbox" id="settings-bar" /> Show the bookmarks bar under the address bar</label>
+			</div>
+			<div class="box">
+				<h2>Address bar</h2>
+				<label class="check engine">Search with <select id="settings-engine"></select></label>
+				<label class="check"><input type="checkbox" id="settings-full-urls" /> Always show full URLs, with https:// and www.</label>
 			</div>
 			<div class="box">
 				<h2>History</h2>
@@ -329,8 +367,8 @@
 	</dialog>
 
 	<dialog id="qr-dialog" class="dialog qr" aria-labelledby="qr-title">
-		<h2 id="qr-title">Scan to open this page</h2>
-		<canvas id="qr-code" role="img" aria-label="QR code with this page's address"></canvas>
+		<h2 id="qr-title">Scan to open this</h2>
+		<canvas id="qr-code" role="img" aria-label="QR code with the address below"></canvas>
 		<p id="qr-address" class="hint"></p>
 		<p class="hint">It opens the site itself, not through Nova.</p>
 		<div class="dialog-actions"><button type="button" class="btn ghost" id="qr-save">Download</button><button type="button" class="btn primary" data-close>Done</button></div>
@@ -461,10 +499,12 @@
 	<script src="/qr.js" defer></script>
 	<script src="/tabs.js" defer></script>
 	<script src="/page-menu.js" defer></script>
+	<script src="/address.js" defer></script>
 	<script src="/site-info.js" defer></script>
 	<script src="/sound.js" defer></script>
 	<script src="/pages.js" defer></script>
 	<script src="/ai.js" defer></script>
+	<script src="/chat.js" defer></script>
 	<script src="/shortcuts.js" defer></script>
 	<script src="/menu.js" defer></script>
 	<script src="/suggest.js" defer></script>

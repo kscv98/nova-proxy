@@ -41,7 +41,7 @@ function findSuggestions(typed) {
 	const searches = pastSearches().filter(({ text }) => text.toLowerCase().includes(wanted) && text.toLowerCase() !== wanted);
 	if (wanted) searches.sort((a, b) => b.text.toLowerCase().startsWith(wanted) - a.text.toLowerCase().startsWith(wanted));
 	const found = searches.slice(0, wanted ? SUGGESTED_SEARCHES : TOP_SEARCHES).map(({ text }) => ({
-		icon: CLOCK, text, open: () => navigate(SEARCH_URL.replace("%s", encodeURIComponent(text))),
+		icon: CLOCK, text, open: () => navigate(searchUrl(text)),
 		forget: () => forgetVisits((url) => searchIn(url).toLowerCase() === text.toLowerCase()),
 	}));
 	if (!wanted) return found;

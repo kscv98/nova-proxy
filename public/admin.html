@@ -100,6 +100,19 @@
 			</div>
 		</section>
 
+		<section id="section-chat">
+			<h2>Chat <span id="chat-reported" class="blocked"></span></h2>
+			<p id="chat-status" class="safety"></p>
+			<div class="safety-actions"><button id="chat-switch" class="btn ghost"></button></div>
+			<form id="chat-say-form" class="access-form ai-key">
+				<input id="chat-say" aria-label="Write as the owner" placeholder="Write as the owner" autocomplete="off" maxlength="500" required />
+				<button class="btn primary">Send</button>
+			</form>
+			<div id="chat-muted" class="safety-actions"></div>
+			<div id="chat-list" class="chat-list" tabindex="0" role="region" aria-label="Chat messages"></div>
+			<p class="hint muted">Three reports from different people hide a message until you choose. The last 200 messages are kept for a week.</p>
+		</section>
+
 		<section id="section-ai">
 			<h2>Nova AI</h2>
 			<p id="ai-status" class="safety"></p>

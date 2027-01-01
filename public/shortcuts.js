@@ -27,6 +27,7 @@ const ACTIONS = [
 	{ id: "downloads", group: "Pages", label: "Downloads", keys: "Alt+Shift+KeyD", run: () => togglePage("downloads") },
 	{ id: "performance", group: "Pages", label: "Performance", keys: "Alt+KeyP", run: () => togglePage("performance") },
 	{ id: "data", group: "Pages", label: "Data left today", keys: "", hidden: () => $("data-left").hidden, run: () => openDataPanel() },
+	{ id: "chat", group: "Pages", label: "Chat", keys: "Alt+Shift+KeyC", hidden: () => !signedInName, run: () => togglePage("chat") },
 	{ id: "ai", group: "Pages", label: "Nova AI", keys: "Alt+KeyA", hidden: () => !isElite(), run: () => togglePage("ai") },
 	{ id: "settings", group: "Pages", label: "Settings", keys: "Alt+Comma", run: () => togglePage("settings") },
 	{ id: "back", group: "This page", label: "Back", keys: isMac ? "Meta+BracketLeft" : "Alt+ArrowLeft", late: true, run: () => $("back-btn").click() },
@@ -120,6 +121,7 @@ function readSettings(saved = readSaved(SETTINGS_KEY, {})) {
 	return {
 		history: saved?.history !== false, searches: saved?.searches !== false, vertical: saved?.vertical === true,
 		bookmarksBar: saved?.bookmarksBar !== false, bookmarkStyle: Object.hasOwn(BOOKMARK_STYLES, saved?.bookmarkStyle) ? saved.bookmarkStyle : "tiles",
+		engine: Object.hasOwn(SEARCH_ENGINES, saved?.engine) ? saved.engine : "duckduckgo", fullUrls: saved?.fullUrls !== false,
 		readerSize: Number.isInteger(size) && size >= 14 && size <= 28 ? size : 18, shortcuts,
 	};
 }
@@ -128,7 +130,7 @@ const shortcutFor = ({ id, keys }) => readSettings().shortcuts[id] ?? keys;
 function changeSettings(changes) {
 	if (!save(SETTINGS_KEY, { ...readSettings(), ...changes })) toast("This browser's storage is full, so that wasn't saved.");
 	showShortcutHints();
-	if (activeTab) { applyVertical(); renderBookmarks(); }
+	if (activeTab) { applyVertical(); renderBookmarks(); $("bar-input").value = barAddress(activeTab); }
 	if (pageOpen("settings")) renderSettings();
 }
 
@@ -185,6 +187,7 @@ function renderSettings() {
 	$("settings-searches").checked = searches;
 	$("settings-vertical").checked = vertical;
 	renderBookmarkSettings();
+	renderAddressSettings();
 	renderWisp();
 	$("settings-look").hidden = $("settings-tabs").hidden = !tabsAllowed;
 	$("settings-install").hidden = Boolean(embedded) || isInstalled();

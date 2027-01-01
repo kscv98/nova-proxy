@@ -1,12 +1,13 @@
 // Nova Proxy - right-clicking inside a site
 //
 // The browser's own menu sees Nova instead of the site: "Save as" would save Nova, and
-// "View page source" would show rewritten code. Links, pictures, text boxes and selected
+// "View page source" would show rewritten code. Links, videos, text boxes and selected
 // text keep the browser's menu, because copying and pasting need it. So does Shift.
+// Pictures get Nova's, because many sites use one as the background of the whole page.
 
 "use strict";
 
-const KEEPS_BROWSER_MENU = "a[href],area[href],img,picture,video,audio,input,textarea,select,embed,object";
+const KEEPS_BROWSER_MENU = "a[href],area[href],video,audio,input,textarea,select,embed,object";
 
 // Sites get their own versions of these from Scramjet. This asks the browser itself.
 const askBrowser = (name, page) => { try { return Object.getOwnPropertyDescriptor(window, name)?.get.call(page); } catch { return undefined; } };
@@ -32,7 +33,9 @@ function openPageMenu(tab, e) {
 	const target = e.composedPath()[0];
 	const element = target?.nodeType === 1 ? target : target?.parentElement;
 	const page = element?.ownerDocument.defaultView;
-	if (!page || element.closest(KEEPS_BROWSER_MENU) || element.isContentEditable || String(page.getSelection() ?? "").trim()) return;
+	if (!page || element.closest(KEEPS_BROWSER_MENU) || element.isContentEditable) return;
+	const picture = element.localName === "img" ? element : null;
+	if (!picture && String(page.getSelection() ?? "").trim()) return;
 	e.preventDefault();
 	if (activeTab !== tab) activate(tab);
 	const corner = pageCorner(page), x = corner.x + e.clientX, y = corner.y + e.clientY;
@@ -44,6 +47,7 @@ function openPageMenu(tab, e) {
 	const inFrame = page !== tab.iframe.contentWindow;
 	const frameAddress = inFrame ? frameClients.get(page)?.url.href : "";
 	openMenu(x, y, [
+		...(picture ? [...pictureItems(tab, picture), null] : []),
 		item("back", { disabled: !canGo("canGoBack") }), item("forward", { disabled: !canGo("canGoForward") }), item("reload"),
 		null,
 		item("save-page"), item("print"), item("reader"),
@@ -60,6 +64,58 @@ function openPageMenu(tab, e) {
 		] : []),
 		{ label: "Inspect", action: () => inspectElement(element) },
 	], "page-menu");
+}
+
+// ---------------------------------------------------------------------------
+// Pictures
+// ---------------------------------------------------------------------------
+// Its address on the site. Empty for one the page made itself.
+function pictureAddress(tab, picture) {
+	const ours = new URL(tab.frame.prefix, location.href).href;
+	let address = picture.currentSrc || picture.src;
+	try { if (address.startsWith(ours)) address = decodeURIComponent(address.slice(ours.length)); } catch {}
+	return isWebAddress(address) ? address : "";
+}
+
+function pictureItems(tab, picture) {
+	const address = pictureAddress(tab, picture), disabled = !address;
+	return [
+		{ label: tabsAllowed ? "Open image in new tab" : "Open image", disabled, action: () => tabsAllowed ? openTab(address, { after: tab.pinned ? null : tab }) : navigate(address) },
+		{ label: "Save image", action: () => savePicture(tab, picture, address) },
+		{ label: "Copy image", action: () => copyPicture(picture) },
+		{ label: "Copy image address", disabled, action: () => copyText(address) },
+		{ label: "Create QR code for this image", disabled, action: () => showQr(address) },
+	];
+}
+
+function pictureAsPng(picture) {
+	const canvas = make("canvas", { width: picture.naturalWidth || picture.width, height: picture.naturalHeight || picture.height });
+	canvas.getContext("2d").drawImage(picture, 0, 0, canvas.width, canvas.height);
+	return new Promise((done, fail) => canvas.toBlob((blob) => blob ? done(blob) : fail(new Error("empty")), "image/png"));
+}
+
+// The site's own file. If it won't send it again, a copy of what's on the screen.
+async function savePicture(tab, picture, address) {
+	try {
+		const res = address ? await fetch(proxied(tab, address)).catch(() => null) : null;
+		const sent = res?.ok ? await res.blob() : null;
+		const file = sent?.type.startsWith("image/") ? sent : await pictureAsPng(picture);
+		const ending = /^image\/([a-z0-9]+)/.exec(file.type)[1].replace("jpeg", "jpg");
+		const name = lastPart(address).replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().slice(0, 100) || "Image";
+		saveFile(`${name}.${ending}`, file, address ? hostOf(address) : tabLabel(tab));
+		toast("Saved to your downloads.");
+	} catch {
+		toast("This image couldn't be saved.");
+	}
+}
+
+async function copyPicture(picture) {
+	try {
+		await navigator.clipboard.write([new ClipboardItem({ "image/png": pictureAsPng(picture) })]);
+		toast("Copied");
+	} catch {
+		toast("This image couldn't be copied.");
+	}
 }
 
 function inspectElement(element) {
@@ -156,8 +212,7 @@ function translatePage() {
 // ---------------------------------------------------------------------------
 // QR code
 // ---------------------------------------------------------------------------
-function showQr() {
-	const address = siteOf(activeTab);
+function showQr(address = siteOf(activeTab)) {
 	if (!drawQr($("qr-code"), address)) return toast("This address is too long for a QR code.");
 	$("qr-address").textContent = address;
 	$("qr-dialog").showModal();

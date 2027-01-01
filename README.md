@@ -122,6 +122,7 @@ The three-dot menu has the rest, and is for everyone:
 - **Nova's own pages** open in tabs: `nova://history`, `nova://downloads`, `nova://performance` and
   `nova://settings`. They are part of `index.html`, not sites.
 - **Nova AI** (`nova://ai`, Alt+A) is a chat for elite members. See below.
+- **Chat** (`nova://chat`, Alt+Shift+C) is for everyone with a key. See below.
 - **Command palette** (Alt+K) finds commands, tabs, bookmarks and history.
 - **Reader mode** shows only the article. **Developer tools** have a console, elements and network
   list for the open site; console code goes through Scramjet, so it sees the site and not Nova.
@@ -132,8 +133,10 @@ The three-dot menu has the rest, and is for everyone:
 - **Wisp server** in the settings lets someone use another one instead of Nova's. It's tested by
   opening a site through it before it's saved. Nova's daily limits, pauses and blocked sites
   only apply to Nova's own server.
+- **Right-click the address bar** to paste and go, send the page to your device, change the search engine
+  or choose whether full URLs are shown.
 - **Right-click inside a site** for save, print, reading mode, QR code, translate, page source and
-  inspect. Links, pictures, text boxes and selected text keep the browser's menu, and Shift always gives it.
+  inspect. Pictures also get open, save, copy and QR code. Links, text boxes and selected text keep the browser's menu, and Shift always gives it.
   Ctrl+R, S, P and U work on the open site; F5 reloads Nova itself. Translating goes through Google, which sees the address.
 - **Site information** (the button in the address bar) shows whether the connection is encrypted, deletes one
   site's cookies and saved data, and sets whether it may show notifications.
@@ -234,11 +237,13 @@ ping, not which sites. Wrong codes are recorded with the IP address.
 | `public/menu.js` | Three-dot menu, command palette, now playing, screenshots, about:blank, installing |
 | `public/sound.js` | Muting one tab |
 | `public/wisp.js` | Using another Wisp server |
+| `public/address.js` | Search engines, short addresses and right-clicking the address bar |
 | `public/page-menu.js`, `public/qr.js` | Right-clicking inside a site, QR codes |
 | `public/data-panel.js` | What the "GB left" button shows |
 | `public/site-info.js` | The button in the address bar: connection, cookies and permissions of a site |
 | `devices.js`, `public/devices.js` | Sending a page to another device |
 | `ai.js`, `public/ai.js` | Nova AI: the part that talks to OpenAI, and the chat page |
+| `chat.js`, `public/chat.js` | The chat: messages, names, muting and reports, and the chat page |
 | `public/profile.js` | The profile icon, username and look |
 | `public/account.js` | Keeping the data of people who share a browser apart |
 | `public/backup.js` | Exporting and importing someone's data |
@@ -267,6 +272,18 @@ works and the ping to OpenAI. A ChatGPT subscription doesn't include the API.
   or log them; it keeps only how many messages each person sent today. The chat is saved in the
   person's browser. OpenAI gets the chat and a code that stands for the person, not their name.
 - `AI_MODEL` picks the model.
+
+## Chat
+
+Everyone with a key can chat at `nova://chat`. The free version can't, because without accounts
+nobody could be muted.
+
+- People pick a chat name. Others never see the name on the key; you do, on the admin page.
+- On the admin page you can delete messages, mute people, write as the owner and switch the chat off.
+- People can delete their own messages, report others and hide someone for themselves. A message
+  three different people reported is hidden until you keep or delete it.
+- Messages pass through the server in readable form. The last 200 are saved in `data/chat.json`
+  for up to a week, with the chat names and who is muted.
 
 ## Terms of Use
 

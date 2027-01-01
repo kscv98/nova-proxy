@@ -272,7 +272,7 @@ function showAbout(tab, host) {
 	const look = make("button", { type: "button", className: "btn ghost" }, "Search for this site");
 	look.addEventListener("click", () => {
 		closeMenu();
-		const search = SEARCH_URL.replace("%s", encodeURIComponent(`"${host.replace(/^www\./, "")}" website`));
+		const search = searchUrl(`"${host.replace(/^www\./, "")}" website`);
 		if (tabsAllowed && tabs.length < MAX_TABS) openTab(search, { after: tab.pinned ? null : tab });
 		else navigate(search);
 	});

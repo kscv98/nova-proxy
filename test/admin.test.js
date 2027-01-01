@@ -403,7 +403,7 @@ test("the admin page's look is checked and saved", (t) => {
 	const dir = tempDir(t);
 	const guard = make(createStore(dir));
 	const colors = { accent: "#ff0000", accent2: "#00ff00", bg: "#000000", panel: "#111111" };
-	const order = ["keys", "safety", "free", "bugs", "history", "ai"];
+	const order = ["keys", "safety", "free", "bugs", "history", "ai", "chat"];
 	for (const bad of [null, "x", { title: "x".repeat(41) }, { colors: { ...colors, bg: "red;}" } }, { order: ["keys"] }, { order: [...order.slice(1), "x"] }, { hidden: ["keys", "keys"] }, { compact: 1 }]) assert.equal(guard.setLook(bad).status, 400);
 	assert.equal(guard.setLook({ title: " HQ ", colors: { ...colors, extra: 1 }, order, hidden: ["free"], compact: true }).status, 200);
 	assert.deepEqual(make(createStore(dir)).overview(request()).look, { title: "HQ", compact: true, order, hidden: ["free"], colors });

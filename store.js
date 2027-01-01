@@ -9,6 +9,7 @@
 //   look.json     how the admin page looks
 //   ai.json       the OpenAI key, and how many AI messages each person sent today.
 //                 The key has to be readable to be used, so never share this file.
+//   chat.json     the chat's last messages, people's chat names and who is muted
 // Keys are saved as SHA-256 hashes. They are long and random, so a copy of the
 // file doesn't let anyone work a key out.
 
@@ -99,7 +100,24 @@ export function createStore(dir = null) {
 		console.warn("ai.json is damaged, so Nova AI needs its key again.");
 	}
 
+	const chat = { on: true, rev: 0, goneFrom: 0, messages: [], gone: [], names: new Map(), muted: new Map() };
+	try {
+		const { names, muted, ...saved } = read("chat.json", { names: [], muted: [] });
+		const maps = { names: new Map(names), muted: new Map(muted) };
+		if (Object.keys(saved).length) {
+			if (typeof saved.on !== "boolean" || ![saved.rev, saved.goneFrom].every(Number.isSafeInteger) || !Array.isArray(saved.gone)) throw new Error();
+			if (!saved.messages.every((m) => Number.isSafeInteger(m.id) && typeof m.text === "string" && Array.isArray(m.reports))) throw new Error();
+		}
+		Object.assign(chat, saved, maps);
+	} catch {
+		// Off, because who was muted is lost too.
+		chat.on = false;
+		console.warn("chat.json is damaged, so the chat starts empty and is off.");
+	}
+
 	let timer = null;
+	let chatChanged = false;
+	const saveChat = () => { chatChanged = false; write("chat.json", { ...chat, names: [...chat.names], muted: [...chat.muted] }); };
 	let aiChanged = false;
 	const saveAi = () => { aiChanged = false; write("ai.json", ai); };
 	let freeChanged = false;
@@ -110,6 +128,7 @@ export function createStore(dir = null) {
 		write("history.json", history);
 		if (freeChanged) saveFree();
 		if (aiChanged) saveAi();
+		if (chatChanged) saveChat();
 	}
 	// Wait a moment, so a burst of changes is one write.
 	const saveSoon = () => {
@@ -138,6 +157,9 @@ export function createStore(dir = null) {
 		ai,
 		saveAi,
 		saveAiSoon() { aiChanged = true; saveSoon(); },
+		chat, // see chat.js
+		saveChat,
+		saveChatSoon() { chatChanged = true; saveSoon(); },
 		bugs, // [{ id, at, who, text, page }]
 		saveBugs: () => write("bugs.json", bugs),
 		get look() { return look; },

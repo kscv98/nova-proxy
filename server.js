@@ -22,6 +22,7 @@ import { scramjetPath } from "@mercuryworkshop/scramjet/path";
 import { controllerPath } from "@mercuryworkshop/scramjet-controller/path";
 import { createGuard, loadSettings, parseBlockedSites, ADMIN_PAGE_POLICY, PLAY_PAGE_POLICY, SECURITY_HEADERS } from "./security.js";
 import { createAi } from "./ai.js";
+import { createChat } from "./chat.js";
 import { createMailboxes } from "./devices.js";
 import { createStore } from "./store.js";
 import { readVersions } from "./versions.js";
@@ -35,6 +36,7 @@ const settings = loadSettings();
 const store = createStore(process.env.DATA_DIR || fileURLToPath(new URL("./data/", import.meta.url)));
 const guard = createGuard(settings, { store });
 const ai = createAi({ settings, store });
+const chat = createChat({ store });
 // Read once: a new version only runs after a restart.
 const versions = await readVersions(fileURLToPath(new URL(".", import.meta.url)));
 
@@ -149,7 +151,8 @@ fastify.get("/api/usage", async (req, reply) => {
 	const usage = guard.usageFor(req.raw);
 	if (!usage && guard.isBlocked(req.raw)) return reply.code(403).send({ blocked: true });
 	if (!usage) return reply.code(401).send({ error: "Sign in again." });
-	return usage.type === "elite" ? { ...usage, ai: ai.forPerson(guard.sessionName(req.raw)) } : usage;
+	const name = settings.openAccess ? null : guard.sessionName(req.raw);
+	return { ...usage, ...(usage.type === "elite" && { ai: ai.forPerson(name) }), ...(name && { chat: chat.newest(name) }) };
 });
 
 // Nova AI, for elite members. The answer is one JSON object per line, as it's written.
@@ -179,6 +182,28 @@ for (const [path, use] of [["/api/devices", mailboxes.checkIn], ["/api/devices/s
 		return reply.code(status).send(answer);
 	});
 }
+
+// The chat, see chat.js. Only for people with a key: without accounts, someone who
+// misbehaves couldn't be muted. Another website can't post here as you: browsers don't
+// send it your cookie, and ask us first before sending JSON, which we don't allow.
+fastify.register(async (room) => {
+	room.addHook("preHandler", async (req, reply) => {
+		reply.header("Cache-Control", "no-store");
+		req.who = settings.openAccess ? null : guard.sessionName(req.raw);
+		if (!req.who) return reply.code(401).send({ reason: "no-key" });
+		if (guard.lockdownState()) return reply.code(503).send({ reason: "paused" });
+	});
+	const answer = (run) => async (req, reply) => {
+		const { status, ...rest } = run(req);
+		reply.code(status);
+		return rest;
+	};
+	room.get("/", answer((req) => chat.read(req.who, req.query.since)));
+	room.post("/", { bodyLimit: 8 * 1024 }, answer((req) => chat.send(req.who, req.body?.text)));
+	room.put("/name", answer((req) => chat.join(req.who, req.body?.name)));
+	room.delete("/:id", answer((req) => chat.takeBack(req.who, req.params.id)));
+	room.post("/:id/report", answer((req) => chat.report(req.who, req.params.id)));
+}, { prefix: "/api/chat" });
 
 // For the performance page to time. Says nothing, so it needs no key.
 fastify.get("/api/ping", async (req, reply) => reply.code(204).header("Cache-Control", "no-store").send());
@@ -217,7 +242,15 @@ fastify.register(async (admin) => {
 		reply.header("Cache-Control", "no-store");
 		if (!guard.isAdmin(req.raw)) return reply.code(401).send({ error: "Sign in again." });
 	});
-	admin.get("/", async (req) => ({ ...guard.overview(req.raw), ai: ai.status() }));
+	admin.get("/", async (req) => ({ ...guard.overview(req.raw), ai: ai.status(), chat: chat.overview() }));
+	for (const [method, path, run] of [
+		["put", "/chat", (req) => chat.setOn(req.body?.on)],
+		["post", "/chat", (req) => chat.say(req.body?.text)],
+		["delete", "/chat/:id", (req) => chat.remove(req.params.id)],
+		["post", "/chat/:id/keep", (req) => chat.keep(req.params.id)],
+		["put", "/chat/people/:name/mute", (req) => chat.mute(req.params.name, req.body?.minutes)],
+		["delete", "/chat/people/:name/messages", (req) => chat.removeAll(req.params.name)],
+	]) admin[method](path, { bodyLimit: 8 * 1024 }, async (req, reply) => { reply.code(run(req).status); return {}; });
 	admin.put("/ai/key", async (req, reply) => {
 		const { status, problem } = await ai.setKey(req.body?.key);
 		reply.code(status);
@@ -271,7 +304,9 @@ fastify.register(async (admin) => {
 		return {};
 	});
 	admin.delete("/keys/:name", async (req, reply) => {
-		reply.code(guard.removeKey(req.params.name).status);
+		const { status } = guard.removeKey(req.params.name);
+		if (status === 200) chat.forget(req.params.name);
+		reply.code(status);
 		return {};
 	});
 }, { prefix: "/api/admin" });

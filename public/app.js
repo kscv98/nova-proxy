@@ -17,7 +17,6 @@
 const TERMS_VERSION = "2026-12-16";
 const TERMS_KEY = "nova:termsAccepted";
 
-const SEARCH_URL = "https://duckduckgo.com/?q=%s";
 
 // ---------------------------------------------------------------------------
 // 1. Terms gate
@@ -357,6 +356,7 @@ async function showDataLeft() {
 		showMembership(type, memberUntil);
 		renderProfile();
 		updateAi();
+		updateChatButton();
 		const left = full ? 0 : Math.max(0, limit - used);
 		const badge = $("data-left");
 		// On a phone only the amount fits; the word "left" is dropped by CSS.
@@ -452,7 +452,7 @@ function toUrl(input) {
 		if (url.protocol === "http:" || url.protocol === "https:") return url.href;
 	} catch {}
 	if (/^[^\s]+\.[a-z]{2,}(\/.*)?$/i.test(text)) return "https://" + text;
-	return SEARCH_URL.replace("%s", encodeURIComponent(text));
+	return searchUrl(text);
 }
 
 function navigate(input, tab = activeTab) {
@@ -497,7 +497,7 @@ function syncAddress(tab) {
 			? tab.client.url.href
 			: decodeURIComponent(page.location.pathname.slice(tab.frame.prefix.length));
 		if (tab === activeTab) {
-			if (document.activeElement !== $("bar-input")) $("bar-input").value = tab.address; // not while they're typing
+			if (!usingBar()) $("bar-input").value = barAddress(tab); // not while they're typing
 			renderStar();
 			renderSiteButton();
 		}

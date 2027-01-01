@@ -162,7 +162,7 @@ function switchTo(tab) {
 function activate(tab) {
 	activeTab = tab;
 	layout();
-	$("bar-input").value = shownAddress(tab);
+	$("bar-input").value = barAddress(tab);
 	renderLoading();
 	renderTabs();
 	renderStar();

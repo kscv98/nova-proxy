@@ -553,7 +553,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 	// How the admin page looks. Saved here rather than in the browser, so it's the same on
 	// every computer and no proxied site can change it. The page puts colors into its CSS,
 	// so only real colors get through.
-	const SECTIONS = ["safety", "free", "bugs", "keys", "history", "ai"];
+	const SECTIONS = ["safety", "free", "bugs", "keys", "history", "ai", "chat"];
 	const COLOR_NAMES = ["accent", "accent2", "bg", "panel"];
 	// A section that's newer than the saved look goes at the bottom.
 	const currentLook = () => store.look && { ...store.look, order: [...store.look.order, ...SECTIONS.filter((name) => !store.look.order.includes(name))] };
