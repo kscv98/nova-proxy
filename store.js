@@ -6,6 +6,9 @@
 //   history.json  the last HISTORY_LIMIT events
 //   free.json     whether the free version is on, and what each free visitor used today
 //   bugs.json     bug reports
+//   look.json     how the admin page looks
+//   ai.json       the OpenAI key, and how many AI messages each person sent today.
+//                 The key has to be readable to be used, so never share this file.
 // Keys are saved as SHA-256 hashes. They are long and random, so a copy of the
 // file doesn't let anyone work a key out.
 
@@ -57,16 +60,20 @@ export function createStore(dir = null) {
 	}
 
 	// Damaged means off: strangers get in only if the admin really switched it on.
-	// "secret" turns network addresses into ids, so no address is ever saved.
+	// "secret" turns network addresses into ids, so no address is ever saved. It also makes
+	// the keys that lock away people's data in their browsers, so it must never change.
 	const free = { enabled: false, secret: randomBytes(32).toString("hex"), day: "", bytes: {} };
+	let secretSaved = false;
 	try {
 		const saved = read("free.json", {});
 		if (typeof saved.enabled === "boolean") free.enabled = saved.enabled;
-		if (/^[0-9a-f]{64}$/.test(saved.secret)) free.secret = saved.secret;
+		if (/^[0-9a-f]{64}$/.test(saved.secret)) { free.secret = saved.secret; secretSaved = true; }
 		if (typeof saved.day === "string" && saved.bytes && typeof saved.bytes === "object") Object.assign(free, { day: saved.day, bytes: saved.bytes });
 	} catch {
 		console.warn("free.json is damaged, so the free version is off.");
 	}
+
+	if (!secretSaved) write("free.json", free);
 
 	let bugs = [];
 	try {
@@ -76,7 +83,25 @@ export function createStore(dir = null) {
 		console.warn("bugs.json is damaged, starting a new list.");
 	}
 
+	let look = null; // the normal look
+	try {
+		look = read("look.json", null);
+	} catch {
+		console.warn("look.json is damaged, so the admin page has its normal look.");
+	}
+
+	const ai = { key: null, day: "", counts: {} };
+	try {
+		const saved = read("ai.json", {});
+		if (typeof saved.key === "string") ai.key = saved.key;
+		if (typeof saved.day === "string" && saved.counts && typeof saved.counts === "object") Object.assign(ai, { day: saved.day, counts: saved.counts });
+	} catch {
+		console.warn("ai.json is damaged, so Nova AI needs its key again.");
+	}
+
 	let timer = null;
+	let aiChanged = false;
+	const saveAi = () => { aiChanged = false; write("ai.json", ai); };
 	let freeChanged = false;
 	const saveFree = () => { freeChanged = false; write("free.json", free); };
 	function flush() {
@@ -84,6 +109,7 @@ export function createStore(dir = null) {
 		timer = null;
 		write("history.json", history);
 		if (freeChanged) saveFree();
+		if (aiChanged) saveAi();
 	}
 	// Wait a moment, so a burst of changes is one write.
 	const saveSoon = () => {
@@ -95,7 +121,7 @@ export function createStore(dir = null) {
 	return {
 		keys, // [{ name, hash, addedAt, discordId }], discordId only if made in Discord
 		removed, // hashes of .env codes removed on the admin page
-		types, // name -> "member"; anyone not listed is "normal"
+		types, // name -> "member" or "elite"; anyone not listed is "normal"
 		memberUntil, // name -> when membership ends (ms); members not listed keep it forever
 		claims, // Discord user id -> { name, at }: who made their one key, kept after it's removed
 		blocked, // names whose key exists but may not be used
@@ -109,8 +135,13 @@ export function createStore(dir = null) {
 		free,
 		saveFree,
 		saveFreeSoon() { freeChanged = true; saveSoon(); },
+		ai,
+		saveAi,
+		saveAiSoon() { aiChanged = true; saveSoon(); },
 		bugs, // [{ id, at, who, text, page }]
 		saveBugs: () => write("bugs.json", bugs),
+		get look() { return look; },
+		saveLook(wanted) { write("look.json", wanted); look = wanted; },
 		flush,
 	};
 }

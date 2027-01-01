@@ -22,13 +22,14 @@
 
 	<main id="admin" class="admin" hidden>
 		<header class="admin-head">
-			<h1>✦ Nova admin</h1>
+			<h1 id="admin-title">✦ Nova admin</h1>
+			<button id="look-btn" class="btn ghost">Customize</button>
 			<a href="/" class="btn ghost">Open Nova</a>
 			<button id="sign-out" class="btn ghost">Sign out</button>
 		</header>
 		<p id="message" class="status" role="status"></p>
 
-		<section>
+		<section id="section-safety">
 			<h2>Safety net</h2>
 			<p id="safety-status" class="safety"></p>
 			<div class="safety-actions">
@@ -38,25 +39,26 @@
 			</div>
 		</section>
 
-		<section>
+		<section id="section-free">
 			<h2>Free version</h2>
 			<p id="free-status" class="safety"></p>
 			<p id="free-warning" class="safety off" hidden>Everyone on your public address shares one free allowance right now, because Nova can't tell visitors apart. Add REAL_IP_HEADER=cf-connecting-ip to .env and restart Nova.</p>
 			<div class="safety-actions"><button id="free-btn" class="btn ghost"></button></div>
 		</section>
 
-		<section>
+		<section id="section-bugs">
 			<h2>Bug reports <span id="bug-count" class="muted"></span></h2>
 			<div id="bugs" class="bugs"></div>
 		</section>
 
-		<section>
+		<section id="section-keys">
 			<h2>Keys</h2>
 			<form id="add-form" class="access-form">
 				<input id="add-name" aria-label="Name for the new key" placeholder="Name, like alex" pattern="[A-Za-z0-9_\-]{1,32}" title="Letters, numbers, - and _ (32 at most)" maxlength="32" autocomplete="off" required />
 				<select id="add-type" aria-label="Key type">
 					<option value="normal">Normal</option>
 					<option value="member">Member</option>
+					<option value="elite">Elite</option>
 				</select>
 				<span id="add-length" class="length" hidden>for
 					<input id="add-amount" class="amount" type="number" min="1" max="3650" step="1" value="2" aria-label="How long" required />
@@ -88,7 +90,7 @@
 			</div>
 		</section>
 
-		<section>
+		<section id="section-history">
 			<h2>History</h2>
 			<div class="table-scroll">
 				<table>
@@ -97,12 +99,43 @@
 				</table>
 			</div>
 		</section>
+
+		<section id="section-ai">
+			<h2>Nova AI</h2>
+			<p id="ai-status" class="safety"></p>
+			<form id="ai-key-form" class="access-form ai-key">
+				<input id="ai-key" type="password" aria-label="OpenAI API key" placeholder="OpenAI API key" autocomplete="off" spellcheck="false" maxlength="300" required />
+				<button id="ai-save" class="btn primary">Save key</button>
+				<button type="button" id="ai-check" class="btn ghost">Check now</button>
+				<button type="button" id="ai-remove" class="btn danger">Remove key</button>
+			</form>
+			<p id="ai-message" class="settings-message" role="alert"></p>
+			<p class="hint muted">The key is kept on the computer that runs Nova and is never shown again. Every answer costs you a little at OpenAI, so set a spending limit there too.</p>
+		</section>
 	</main>
+
+	<dialog id="look-dialog" class="dialog admin-look" aria-labelledby="look-heading">
+		<h2 id="look-heading">Customize this page</h2>
+		<label class="field">Title <input id="look-title" type="text" maxlength="40" placeholder="Nova admin" autocomplete="off" /></label>
+		<h3>Colors</h3>
+		<div id="look-presets" class="presets"></div>
+		<div class="look-colors">
+			<label><input type="color" id="look-accent" /> Buttons</label>
+			<label><input type="color" id="look-bg" /> Background</label>
+			<label><input type="color" id="look-panel" /> Boxes</label>
+		</div>
+		<h3>Sections</h3>
+		<ul id="look-sections" class="look-sections"></ul>
+		<label class="check"><input type="checkbox" id="look-compact" /> Smaller rows, to fit more on the screen</label>
+		<p id="look-error" class="settings-message" role="alert"></p>
+		<p class="hint">Only the admin page changes, on every computer where you open it.</p>
+		<div class="dialog-actions"><button type="button" id="look-reset" class="btn ghost">Reset</button><button type="button" id="look-done" class="btn primary">Done</button></div>
+	</dialog>
 
 	<dialog id="member-dialog" class="dialog">
 		<form id="member-form">
 			<h2 id="member-title"></h2>
-			<p class="length">Member for
+			<p class="length"><span id="member-type"></span> for
 				<input id="member-amount" class="amount" type="number" min="1" max="3650" step="1" value="2" aria-label="How long" required />
 				<select id="member-unit" aria-label="Days, weeks, months or forever">
 					<option value="1">days</option>
@@ -116,6 +149,7 @@
 		</form>
 	</dialog>
 
+	<script src="/colors.js" defer></script>
 	<script src="/admin.js" defer></script>
 </body>
 </html>

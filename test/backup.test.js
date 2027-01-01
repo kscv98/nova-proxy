@@ -10,7 +10,7 @@ const context = vm.createContext({
 	$: () => ({ addEventListener() {} }),
 	isWebAddress: (url) => { try { return /^https?:$/.test(new URL(url).protocol); } catch { return false; } },
 	readSaved: (key, fallback) => store.get(key) ?? fallback,
-	readTheme: () => ({ image: "" }), readSettings: () => ({ history: true }),
+	readTheme: () => ({ image: "" }), readSettings: () => ({ history: true }), readProfile: (profile) => profile,
 	GROUP_COLORS: ["#111111", "#222222"], MAX_BOOKMARKS: 60, MAX_VISITS: 1000, MAX_DOWNLOADS: 200, MAX_TABS: 10,
 });
 vm.runInContext(readFileSync(new URL("../public/backup.js", import.meta.url), "utf8"), context);
@@ -26,14 +26,14 @@ test("other files and newer exports are refused", () => {
 
 test("only things Nova knows are imported, and only if they're safe", () => {
 	const data = run("readBackup", file({
-		"nova:bookmarks": [{ url: "https://a.test/", title: "A", icon: "data:image/png;base64,AAAA", extra: 1 }, { url: "javascript:alert(1)", title: "Bad" }, null, { url: "https://b.test/", title: { x: 1 }, icon: "https://spy.test/x.png" }],
+		"nova:bookmarks": [{ url: "https://a.test/", title: "A", icon: "data:image/png;base64,AAAA", folder: "School", extra: 1 }, { url: "javascript:alert(1)", title: "Bad" }, null, { url: "https://b.test/", title: { x: 1 }, icon: "https://spy.test/x.png" }],
 		"nova:history": [{ url: "https://a.test/", title: "A", at: 5 }, { url: "https://a.test/", at: "yesterday" }],
 		"nova:groups": [{ name: "School", color: "red;} body{", tabs: [{ address: "https://a.test/" }] }, { name: "Empty", tabs: [] }],
 		"nova:downloads": [{ name: "x", url: "javascript:alert(1)", at: 1 }],
 		"nova:termsAccepted": { version: "x" }, "github.com@token": "secret",
 	}));
 	assert.deepEqual(data, {
-		"nova:bookmarks": [{ url: "https://a.test/", title: "A", icon: "data:image/png;base64,AAAA" }, { url: "https://b.test/", title: "" }],
+		"nova:bookmarks": [{ url: "https://a.test/", title: "A", folder: "School", icon: "data:image/png;base64,AAAA" }, { url: "https://b.test/", title: "" }],
 		"nova:history": [{ url: "https://a.test/", title: "A", at: 5 }],
 		"nova:groups": [{ name: "School", color: "#111111", collapsed: false, tabs: [{ address: "https://a.test/", title: "" }] }],
 		"nova:downloads": [{ name: "x", url: "", size: null, from: "", at: 1 }],

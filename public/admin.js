@@ -38,6 +38,7 @@ function showLogin(message = "") {
 	hideNewKey();
 	$("people").replaceChildren();
 	$("history").replaceChildren();
+	$("ai-key").value = "";
 	$("admin").hidden = true;
 	$("login").hidden = false;
 	$("login-error").textContent = message;
@@ -108,12 +109,12 @@ function showLength(id) {
 	const forever = $(id + "-unit").value === "0";
 	$(id + "-amount").hidden = forever;
 	// Disabled fields aren't checked, so a hidden one can't block the form.
-	$(id + "-amount").disabled = forever || (id === "add" && $("add-type").value !== "member");
+	$(id + "-amount").disabled = forever || (id === "add" && $("add-type").value === "normal");
 }
 const pickedDays = (id) => Number($(id + "-unit").value) * Number($(id + "-amount").value) || null;
 
 $("add-type").addEventListener("change", () => {
-	$("add-length").hidden = $("add-type").value !== "member";
+	$("add-length").hidden = $("add-type").value === "normal";
 	showLength("add");
 });
 showLength("add");
@@ -122,7 +123,7 @@ $("add-form").addEventListener("submit", (e) => {
 	e.preventDefault();
 	const name = $("add-name").value.trim();
 	const type = $("add-type").value;
-	const days = type === "member" ? pickedDays("add") : null;
+	const days = type === "normal" ? null : pickedDays("add");
 	if (days > MAX_MEMBER_DAYS) return void ($("message").textContent = TOO_LONG);
 	act(async () => {
 		const { status, data } = await api("/keys", "POST", { name, type, days });
@@ -130,21 +131,20 @@ $("add-form").addEventListener("submit", (e) => {
 		if (status === 400) return "Use only letters, numbers, - and _ in the name.";
 		if (status !== 201) return "Couldn't save the key.";
 		$("add-name").value = "";
-		$("new-key-name").textContent = `${name} (${TYPE_NAMES[type]})`;
-		$("new-key-name").dataset.name = name;
-		$("new-key-value").textContent = data.key;
-		$("copy-key").textContent = "Copy";
-		$("new-key").hidden = false;
+		showNewKey(name, `${name} (${TYPE_NAMES[type]})`, data.key);
 	});
 });
 
 const MAX_MEMBER_DAYS = 3650; // the same as in security.js
 const TOO_LONG = "That's over 10 years. Choose Forever instead.";
 
-// Asks how long, then makes them a member. Also used to change the end date.
+// Asks how long, then makes them a member or elite. Also used to change the end date.
 let memberName = null;
-function askMemberLength(name) {
+let memberType = "member";
+function askMemberLength(name, type) {
 	memberName = name;
+	memberType = type;
+	$("member-type").textContent = TYPE_NAMES[type];
 	$("member-title").textContent = `Membership for ${name}`;
 	showLength("member");
 	$("member-dialog").showModal();
@@ -157,7 +157,7 @@ $("member-form").addEventListener("submit", (e) => {
 	const days = pickedDays("member");
 	$("member-amount").setCustomValidity(days > MAX_MEMBER_DAYS ? TOO_LONG : "");
 	if (!$("member-form").reportValidity()) return;
-	changeType(memberName, "member", days);
+	changeType(memberName, memberType, days);
 	memberName = null;
 	$("member-dialog").close();
 });
@@ -179,6 +179,107 @@ function remove({ name, source }) {
 		if (status >= 500) return `"${name}" is disconnected, but saving failed, so the key may work again after a restart.`;
 	});
 }
+
+function showNewKey(name, label, key) {
+	$("new-key-name").textContent = label;
+	$("new-key-name").dataset.name = name;
+	$("new-key-value").textContent = key;
+	$("copy-key").textContent = "Copy";
+	$("new-key").hidden = false;
+	$("new-key").scrollIntoView({ block: "center" });
+}
+
+function reset({ name, source, blocked }) {
+	if (!confirm(`Make a new key for "${name}"? The old one stops working and they're disconnected right away. Their type, membership and saved data stay.${blocked ? " They stay blocked." : ""}${source === "env" ? " You can delete their old code from .env." : ""}`)) return;
+	act(async () => {
+		const { status, data } = await api(`/keys/${encodeURIComponent(name)}/reset`, "POST");
+		if (status !== 200) return `Couldn't reset the key for "${name}". The old one still works.`;
+		showNewKey(name, `${name} (new, send it to them)`, data.key);
+	});
+}
+
+// ---------------------------------------------------------------------------
+// Customizing this page
+// ---------------------------------------------------------------------------
+const SECTION_NAMES = { safety: "Safety net", free: "Free version", bugs: "Bug reports", keys: "Keys", history: "History", ai: "Nova AI" };
+const NORMAL_LOOK = { title: "", compact: false, colors: null, order: Object.keys(SECTION_NAMES), hidden: [] };
+let look = NORMAL_LOOK;
+let paused = false;
+
+function applyLook() {
+	const title = look.title || "Nova admin";
+	$("admin-title").textContent = `✦ ${title}`;
+	document.title = title;
+	paintColors(look.colors ?? THEMES.Nova);
+	$("admin").classList.toggle("compact", look.compact);
+	const sections = look.order.map((name) => $("section-" + name));
+	// Only when it changed: moving a section takes the focus out of what's being typed in it.
+	const now = [...$("admin").querySelectorAll("section")];
+	if (sections.some((section, i) => section !== now[i])) $("admin").append(...sections);
+	// A pause has to be seen, or you'd wonder why nobody can get in.
+	look.order.forEach((name, i) => { sections[i].hidden = look.hidden.includes(name) && !(name === "safety" && paused); });
+}
+
+function showLook() {
+	if (document.activeElement !== $("look-title")) $("look-title").value = look.title;
+	const colors = look.colors ?? THEMES.Nova;
+	for (const name of ["accent", "bg", "panel"]) $("look-" + name).value = colors[name];
+	$("look-compact").checked = look.compact;
+	for (const button of $("look-presets").children) button.setAttribute("aria-pressed", COLORS.every((name) => THEMES[button.dataset.theme][name] === colors[name]));
+	$("look-sections").replaceChildren(...look.order.map((name, i) => {
+		const shown = el("input", { type: "checkbox", checked: !look.hidden.includes(name) });
+		shown.dataset.key = name;
+		shown.addEventListener("change", () => changeLook({ hidden: shown.checked ? look.hidden.filter((other) => other !== name) : [...look.hidden, name] }));
+		const move = (by, sign, word) => {
+			const button = el("button", { type: "button", className: "btn ghost", disabled: !look.order[i + by], ariaLabel: `Move ${SECTION_NAMES[name]} ${word}` }, sign);
+			button.dataset.key = name + word;
+			button.addEventListener("click", () => {
+				const order = [...look.order];
+				[order[i], order[i + by]] = [order[i + by], order[i]];
+				changeLook({ order });
+			});
+			return button;
+		};
+		return el("li", {}, el("label", { className: "check" }, shown, ` ${SECTION_NAMES[name]}`), move(-1, "↑", "up"), move(1, "↓", "down"));
+	}));
+}
+
+// Shown at once; saved a moment later, because dragging in a color picker changes it a lot.
+let lookTimer = null;
+function changeLook(changes) {
+	look = { ...look, ...changes };
+	const key = document.activeElement?.dataset?.key;
+	applyLook();
+	showLook();
+	if (key) $("look-sections").querySelector(`[data-key="${key}"]:not(:disabled)`)?.focus();
+	clearTimeout(lookTimer);
+	lookTimer = setTimeout(saveLook, 400);
+}
+async function saveLook() {
+	lookTimer = null;
+	try {
+		const { status } = await api("/look", "PUT", look);
+		$("look-error").textContent = status === 200 ? "" : "That couldn't be saved.";
+	} catch {
+		$("look-error").textContent = "Can't reach the server, so that wasn't saved.";
+	}
+}
+
+$("look-presets").append(...Object.entries(THEMES).map(([name, colors]) => {
+	const button = el("button", { type: "button", className: "preset" }, el("span", { className: "preset-dot" }), name);
+	button.dataset.theme = name;
+	button.style.background = colors.panel;
+	button.style.color = textOn(colors.panel);
+	button.firstChild.style.background = `linear-gradient(135deg, ${colors.accent}, ${colors.accent2})`;
+	button.addEventListener("click", () => changeLook({ colors }));
+	return button;
+}));
+for (const name of ["accent", "bg", "panel"]) $("look-" + name).addEventListener("input", (e) => changeLook({ colors: { ...(look.colors ?? THEMES.Nova), [name]: e.target.value } }));
+$("look-title").addEventListener("input", (e) => changeLook({ title: e.target.value }));
+$("look-compact").addEventListener("change", (e) => changeLook({ compact: e.target.checked }));
+$("look-reset").addEventListener("click", () => { $("look-title").value = ""; changeLook(NORMAL_LOOK); });
+$("look-btn").addEventListener("click", () => { $("look-error").textContent = ""; showLook(); $("look-dialog").showModal(); });
+$("look-done").addEventListener("click", () => $("look-dialog").close());
 
 // ---------------------------------------------------------------------------
 // Safety net
@@ -248,6 +349,36 @@ function drawFree({ free }) {
 			`Used ${size(free.bytesToday)} of the ${size(free.totalLimit)} they share; ${size(free.dailyLimit)} each.`;
 }
 
+function drawAi({ ai }) {
+	const status = $("ai-status");
+	for (const id of ["ai-check", "ai-remove"]) $(id).hidden = !ai.hasKey;
+	$("ai-save").textContent = ai.hasKey ? "Change key" : "Save key";
+	status.classList.toggle("off", Boolean(ai.hasKey && ai.problem));
+	if (!ai.hasKey) return void (status.textContent = "Off. Add an OpenAI API key, and elite members can chat at nova://ai.");
+	const ping = !ai.ping ? "Checking…" : ai.ping.ms === null ? "No ping" : `Ping ${ai.ping.ms} ms`;
+	status.textContent = `${ai.problem ? `● ${ai.problem}.` : ai.ping ? "● Working." : "●"} ${ping}${ai.ping ? `, checked ${new Date(ai.ping.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}. ` +
+		`Key ending in ${ai.keyEnd}, using ${ai.model}. ${ai.today} of ${ai.limit} messages today; ${ai.each} each.`;
+}
+$("ai-key-form").addEventListener("submit", (e) => {
+	e.preventDefault();
+	const key = $("ai-key").value;
+	$("ai-save").disabled = true;
+	$("ai-message").textContent = "";
+	act(async () => {
+		const { status, data } = await api("/ai/key", "PUT", { key });
+		if (status !== 200) return void ($("ai-message").textContent = data.problem ? `${data.problem}. The key wasn't changed.` : "Couldn't save the key.");
+		$("ai-key").value = "";
+	}).finally(() => { $("ai-save").disabled = false; });
+});
+$("ai-check").addEventListener("click", () => act(async () => { await api("/ai/check", "POST"); }));
+$("ai-remove").addEventListener("click", () => {
+	if (!confirm("Remove the OpenAI key? Nova AI stops working until you add one. The key itself keeps existing at OpenAI, so delete it there too if someone else has it.")) return;
+	act(async () => {
+		const { status } = await api("/ai/key", "DELETE");
+		if (status !== 200) return "Couldn't remove the key.";
+	});
+});
+
 function drawClaims({ removedClaims }) {
 	$("claims").hidden = !removedClaims.length;
 	$("claim-list").replaceChildren(...removedClaims.map(({ id, name }) => {
@@ -281,7 +412,7 @@ function drawBugs({ bugs }) {
 // ---------------------------------------------------------------------------
 // Drawing
 // ---------------------------------------------------------------------------
-const TYPE_NAMES = { normal: "Normal", member: "Member" };
+const TYPE_NAMES = { normal: "Normal", member: "Member", elite: "Elite" };
 
 // A menu for people with a key; visitors without one (OPEN_ACCESS) are just normal.
 function typeCell(person) {
@@ -289,18 +420,18 @@ function typeCell(person) {
 	const menu = el("select", { ariaLabel: `Key type for ${person.name}` },
 		...Object.entries(TYPE_NAMES).map(([value, label]) => el("option", { value, label, selected: value === person.type })));
 	menu.dataset.name = person.name;
-	menu.addEventListener("change", () => menu.value === "member" ? askMemberLength(person.name) : changeType(person.name, menu.value));
-	if (person.type !== "member") return el("td", {}, menu, el("div", { className: "muted" }, "No tabs"));
+	menu.addEventListener("change", () => menu.value === "normal" ? changeType(person.name, "normal") : askMemberLength(person.name, menu.value));
+	if (person.type === "normal") return el("td", {}, menu, el("div", { className: "muted" }, "No tabs"));
 	const text = person.memberUntil ? `Until ${new Date(person.memberUntil).toLocaleDateString([], { dateStyle: "medium" })}` : "Forever";
 	const pencil = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
 	pencil.append(svg("path", { d: "M4 20h4L19 9l-4-4L4 16z" }));
 	const length = el("button", {
 		className: "length-btn",
 		title: person.memberUntil ? `Ends ${endDate(person.memberUntil)}. Click to change.` : "Click to change",
-		ariaLabel: `${text}. Change how long ${person.name} is a member`,
+		ariaLabel: `${text}. Change how long ${person.name} is ${person.type === "elite" ? "elite" : "a member"}`,
 	}, text, pencil);
 	length.dataset.name = person.name;
-	length.addEventListener("click", () => askMemberLength(person.name));
+	length.addEventListener("click", () => askMemberLength(person.name, person.type));
 	return el("td", {}, menu, length);
 }
 
@@ -387,7 +518,10 @@ function personRow(person, { now }) {
 			const { status } = await api(`/keys/${encodeURIComponent(person.name)}/blocked`, "PUT", { on: !person.blocked });
 			if (status !== 200) return `Couldn't save that for "${person.name}". It may be undone when Nova restarts.`;
 		}));
-		last.append(el("div", { className: "key-actions" }, block, button));
+		const again = el("button", { className: "btn ghost", ariaLabel: `Reset the key for ${person.name}`, title: "Give them a new key" }, "Reset");
+		again.dataset.name = person.name;
+		again.addEventListener("click", () => reset(person));
+		last.append(el("div", { className: "key-actions" }, again, block, button));
 	}
 	return el("tr", {}, name, typeCell(person), status, pingCell(person.pings, now),
 		el("td", {}, size(person.bytesToday), el("div", { className: "muted" }, `of ${size(person.dailyLimit)}`)), last);
@@ -405,13 +539,15 @@ const EVENTS = {
 	"key-added": (e) => `Key added${e.keyType ? ` (${TYPE_NAMES[e.keyType]}${lasts(e)})` : ""}${e.discord ? " in Discord" : ""}`,
 	"claim-allowed": () => "Allowed to make a key in Discord again",
 	"key-type": (e) => `Changed to ${TYPE_NAMES[e.keyType]}${lasts(e)}`,
-	"member-ended": (e) => `Membership ended ${when(e.until)}, now Normal`,
+	"member-ended": (e) => `${e.keyType === "elite" ? "Elite" : "Membership"} ended ${when(e.until)}, now Normal`,
 	"key-blocked": () => "Key blocked",
 	"key-unblocked": () => "Key unblocked",
+	"key-reset": () => "Got a new key, the old one stopped working",
 	"key-removed": () => "Key removed",
 	"daily-limit": () => "Reached the daily data limit",
 	"lockdown-started": (e) => `Paused everyone for ${e.minutes} min (${e.reason})`,
 	"safety-net": (e) => `Turned the safety net ${e.on ? "on" : "off"}`,
+	"ai-key": (e) => e.on ? "Changed the OpenAI key" : "Removed the OpenAI key",
 	"free-switched": (e) => `Turned the free version ${e.on ? "on" : "off"}`,
 	"free-paused": (e) => `Paused the free version for ${e.minutes} min (${e.reason})`,
 	"lockdown-ended": (e) => e.reason === "admin" ? "Ended the pause" : "Pause ended",
@@ -431,16 +567,19 @@ async function refresh() {
 	const { data } = await api("/");
 	$("login").hidden = true;
 	$("admin").hidden = false;
+	paused = Boolean(data.lockdown);
+	if (!$("look-dialog").open && !lookTimer) { look = data.look ?? NORMAL_LOOK; applyLook(); }
 	drawSafety(data);
 	drawFree(data);
 	drawBugs(data);
+	drawAi(data);
 	drawClaims(data);
 	const focused = document.activeElement?.dataset?.name;
-	const tag = document.activeElement?.tagName;
+	const tag = document.activeElement?.tagName, label = document.activeElement?.ariaLabel;
 	$("people").replaceChildren(...(data.people.length ? data.people.map((p) => personRow(p, data)) : [emptyRow(6, "No keys yet. Add one above.")]));
 	$("history").replaceChildren(...(data.history.length ? data.history.map(historyRow) : [emptyRow(3, "Nothing yet.")]));
 	// Put focus back on the same control after redrawing.
-	if (focused) [...$("admin").querySelectorAll(tag === "SELECT" ? "select" : "button")].find((b) => b.dataset.name === focused)?.focus();
+	if (focused) [...$("admin").querySelectorAll(tag === "SELECT" ? "select" : "button")].find((b) => b.dataset.name === focused && b.ariaLabel === label)?.focus();
 }
 
 setInterval(async () => {

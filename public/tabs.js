@@ -64,6 +64,8 @@ function openTab(url = null, { after = null, group = null, background = false } 
 	};
 	tab.onLeave = () => startLoading(tab);
 	tab.onTouch = () => { closeMenu(); if (activeTab !== tab) activate(tab); };
+	const openIt = (e) => openPageMenu(tab, e);
+	tab.onMenu = (e) => goLast(e.currentTarget, "contextmenu", openIt);
 	tab.onHashChange = () => { syncAddress(tab); stopLoading(tab); };
 
 	// "pre" runs before the site's own code, "post" once Scramjet knows the
@@ -71,11 +73,16 @@ function openTab(url = null, { after = null, group = null, background = false } 
 	const { Tap } = $scramjet;
 	Tap.tap(tab.frame.hooks.init.pre, ({ window: page, isTopLevel }) => {
 		if (isTopLevel) { watchPage(tab, page); watchConsole(tab, page); }
-		else page.addEventListener("keydown", onShortcut, true);
+		else {
+			page.addEventListener("keydown", onShortcut, true);
+			page.addEventListener("contextmenu", tab.onMenu, true);
+		}
 		watchMedia(tab, page);
+		watchPermissions(tab, page);
 		watchLinks(page);
 	});
 	Tap.tap(tab.frame.hooks.init.post, ({ client, isTopLevel }) => {
+		frameClients.set(client.global, client);
 		if (!isTopLevel) return;
 		tab.client = client;
 		syncAddress(tab);
@@ -103,7 +110,7 @@ function closeTab(tab) {
 	const index = tabs.indexOf(tab);
 	if (index < 0) return;
 	const address = siteOf(tab);
-	if (address || (tab.page && tab.page !== "reader")) {
+	if (address || (tab.page && !PAGES[tab.page].fromSite)) {
 		closedTabs.push({ address, page: tab.page, index, group: tab.group });
 		if (closedTabs.length > MAX_CLOSED) closedTabs.shift();
 	}
@@ -159,6 +166,7 @@ function activate(tab) {
 	renderLoading();
 	renderTabs();
 	renderStar();
+	renderSiteButton();
 }
 
 // ---------------------------------------------------------------------------

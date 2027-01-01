@@ -1,15 +1,17 @@
 // Nova Proxy - server
 //
-// The server does two jobs, and only two:
+// The server does three jobs:
 //   1. Serve static files (our UI + the Scramjet/controller/transport bundles).
 //   2. Run a Wisp endpoint at /wisp/ - a WebSocket that multiplexes raw TCP
 //      streams. The browser's transport (epoxy) does TLS *inside* the browser
 //      and tunnels the encrypted bytes through here, so this server never sees
 //      plaintext HTTPS traffic. All the URL rewriting happens client-side in
 //      the Scramjet service worker.
+//   3. Pass elite members' AI chats on to OpenAI, see ai.js. Those it does see.
 
 import { createServer, STATUS_CODES } from "node:http";
 import { createHash } from "node:crypto";
+import { Readable } from "node:stream";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import Fastify from "fastify";
@@ -19,6 +21,8 @@ import { server as wisp, logging } from "@mercuryworkshop/wisp-js/server";
 import { scramjetPath } from "@mercuryworkshop/scramjet/path";
 import { controllerPath } from "@mercuryworkshop/scramjet-controller/path";
 import { createGuard, loadSettings, parseBlockedSites, ADMIN_PAGE_POLICY, PLAY_PAGE_POLICY, SECURITY_HEADERS } from "./security.js";
+import { createAi } from "./ai.js";
+import { createMailboxes } from "./devices.js";
 import { createStore } from "./store.js";
 import { readVersions } from "./versions.js";
 import { fixScramjet } from "./scramjet-fix.js";
@@ -30,6 +34,7 @@ if (existsSync(envFile)) process.loadEnvFile(envFile);
 const settings = loadSettings();
 const store = createStore(process.env.DATA_DIR || fileURLToPath(new URL("./data/", import.meta.url)));
 const guard = createGuard(settings, { store });
+const ai = createAi({ settings, store });
 // Read once: a new version only runs after a restart.
 const versions = await readVersions(fileURLToPath(new URL(".", import.meta.url)));
 
@@ -113,7 +118,7 @@ fastify.addHook("onSend", async (req, reply) => {
 // --- Access codes ------------------------------------------------------------
 fastify.get("/api/session", async (req, reply) => {
 	reply.header("Cache-Control", "no-store");
-	return { signedIn: settings.openAccess || guard.sessionName(req.raw) !== null, blocked: !settings.openAccess && guard.isBlocked(req.raw), openAccess: settings.openAccess, free: guard.freeOffer() };
+	return { signedIn: settings.openAccess || guard.sessionName(req.raw) !== null, blocked: !settings.openAccess && guard.isBlocked(req.raw), openAccess: settings.openAccess, free: guard.freeOffer(), account: guard.accountFor(req.raw), name: settings.openAccess ? null : guard.sessionName(req.raw) };
 });
 
 // Sites opened through Nova keep their logins in the browser under our address, so
@@ -144,8 +149,36 @@ fastify.get("/api/usage", async (req, reply) => {
 	const usage = guard.usageFor(req.raw);
 	if (!usage && guard.isBlocked(req.raw)) return reply.code(403).send({ blocked: true });
 	if (!usage) return reply.code(401).send({ error: "Sign in again." });
-	return usage;
+	return usage.type === "elite" ? { ...usage, ai: ai.forPerson(guard.sessionName(req.raw)) } : usage;
 });
+
+// Nova AI, for elite members. The answer is one JSON object per line, as it's written.
+fastify.post("/api/ai", { bodyLimit: 256 * 1024 }, async (req, reply) => {
+	reply.header("Cache-Control", "no-store");
+	const usage = guard.usageFor(req.raw);
+	if (!usage) return reply.code(401).send({ reason: "signed-out" });
+	if (usage.type !== "elite") return reply.code(403).send({ reason: "not-elite" });
+	if (usage.paused) return reply.code(503).send({ reason: "paused" });
+	const left = new AbortController(); // stops OpenAI too when the person stops or leaves
+	reply.raw.on("close", () => left.abort());
+	const { status, reason, answer } = ai.ask(guard.sessionName(req.raw), req.body?.messages, left.signal);
+	if (!answer) return reply.code(status).send({ reason });
+	const lines = async function* () { for await (const part of answer) yield JSON.stringify(part) + "\n"; };
+	return reply.type("application/x-ndjson; charset=utf-8").send(Readable.from(lines(), { objectMode: false }));
+});
+
+// "Send to your device", see devices.js. Only for people with a key: the free version has
+// no accounts, so there everyone would be sending to everyone.
+const mailboxes = createMailboxes();
+for (const [path, use] of [["/api/devices", mailboxes.checkIn], ["/api/devices/send", mailboxes.send]]) {
+	fastify.post(path, { bodyLimit: 8 * 1024 }, async (req, reply) => {
+		reply.header("Cache-Control", "no-store");
+		const name = settings.openAccess ? null : guard.sessionName(req.raw);
+		if (!name) return reply.code(401).send({ error: "Sign in again." });
+		const { status, ...answer } = use(name, req.body ?? {});
+		return reply.code(status).send(answer);
+	});
+}
 
 // For the performance page to time. Says nothing, so it needs no key.
 fastify.get("/api/ping", async (req, reply) => reply.code(204).header("Cache-Control", "no-store").send());
@@ -184,7 +217,14 @@ fastify.register(async (admin) => {
 		reply.header("Cache-Control", "no-store");
 		if (!guard.isAdmin(req.raw)) return reply.code(401).send({ error: "Sign in again." });
 	});
-	admin.get("/", async (req) => guard.overview(req.raw));
+	admin.get("/", async (req) => ({ ...guard.overview(req.raw), ai: ai.status() }));
+	admin.put("/ai/key", async (req, reply) => {
+		const { status, problem } = await ai.setKey(req.body?.key);
+		reply.code(status);
+		return { problem };
+	});
+	admin.delete("/ai/key", async () => { ai.removeKey(); return {}; });
+	admin.post("/ai/check", async () => { await ai.check(); return {}; });
 	admin.delete("/session", async (req) => ({ signedOut: guard.endAdmin(req.raw) }));
 	admin.post("/lockdown", async (req, reply) => {
 		const minutes = req.body?.minutes ?? settings.lockdownMinutes;
@@ -219,6 +259,15 @@ fastify.register(async (admin) => {
 	});
 	admin.put("/keys/:name/blocked", async (req, reply) => {
 		reply.code(guard.setBlocked(req.params.name, req.body?.on).status);
+		return {};
+	});
+	admin.post("/keys/:name/reset", async (req, reply) => {
+		const { status, key } = guard.resetKey(req.params.name);
+		reply.code(status);
+		return { key };
+	});
+	admin.put("/look", async (req, reply) => {
+		reply.code(guard.setLook(req.body).status);
 		return {};
 	});
 	admin.delete("/keys/:name", async (req, reply) => {

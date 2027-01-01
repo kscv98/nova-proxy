@@ -102,7 +102,9 @@ const EMPTY_TAGS = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track
 function elementRow(element) {
 	const attributes = element.getAttributeNames().slice(0, 12).flatMap((name) => [
 		" ", make("i", {}, name), "=", make("q", {}, `"${(element.getAttribute(name) ?? "").slice(0, 80)}"`)]);
-	const kids = [...element.childNodes].filter((node) => node.nodeType === 1 || (node.nodeType === 3 && node.data.trim()));
+	let inside = null; // a frame holds a whole page
+	if (/^i?frame$/.test(element.localName)) try { inside = element.contentDocument?.documentElement; } catch {}
+	const kids = inside ? [inside] : [...element.childNodes].filter((node) => node.nodeType === 1 || (node.nodeType === 3 && node.data.trim()));
 	const onlyText = kids.length === 1 && kids[0].nodeType === 3 ? kids[0].data.trim().slice(0, 100) : "";
 	const line = make("button", { type: "button", className: "node" }, "<", make("b", {}, element.localName), ...attributes, ">",
 		onlyText || (kids.length ? "…" : ""), ...(EMPTY_TAGS.test(element.localName) ? [] : [`</${element.localName}>`]));
@@ -128,8 +130,8 @@ function outline(element) {
 	const area = element?.getBoundingClientRect();
 	box.hidden = !area?.width && !area?.height;
 	if (box.hidden) return;
-	const frame = activeTab.iframe.getBoundingClientRect();
-	box.style.cssText = `left:${frame.left + area.left}px;top:${frame.top + area.top}px;width:${area.width}px;height:${area.height}px`;
+	const corner = pageCorner(element.ownerDocument.defaultView);
+	box.style.cssText = `left:${corner.x + area.left}px;top:${corner.y + area.top}px;width:${area.width}px;height:${area.height}px`;
 }
 
 function selectElement(element) {
@@ -147,7 +149,7 @@ function selectElement(element) {
 // Opens the tree down to an element clicked on the page.
 function revealElement(element) {
 	const path = [];
-	for (let node = element; node; node = node.parentElement) path.unshift(node);
+	for (let node = element; node && node !== activeTab.iframe; node = node.parentElement ?? node.getRootNode().host ?? frameOf(node.ownerDocument.defaultView)) path.unshift(node);
 	for (const node of path) rowOf.get(node)?.open();
 	selectElement(element);
 	rowOf.get(element)?.row.firstChild.scrollIntoView({ block: "center" });

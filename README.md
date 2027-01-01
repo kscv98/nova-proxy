@@ -46,19 +46,20 @@ Enter your `ADMIN_KEY` where you'd enter an access code, or open `/admin.html`.
 You can make and remove keys, see who is connected and their ping, and read the
 recent history. The admin key can't browse: make yourself a member key for that.
 
-There are three kinds of key:
+There are four kinds of key:
 
 | Type | Daily data | Tabs and themes | Made with |
 |---|---|---|---|
 | Admin | Can't browse | | `ADMIN_KEY` in `.env` |
 | Normal | `DAILY_MB_PER_USER` (5000 MB) | No | The admin page (the default), or `ACCESS_CODES` |
 | Member | `MEMBER_DAILY_MB` (10000 MB) | Yes | The admin page |
+| Elite | `ELITE_DAILY_MB` (15000 MB) | Yes | The admin page |
 
 Change a key's type on the admin page at any time, including codes from `ACCESS_CODES`.
 The new data limit applies at once. Tabs appear within 30 seconds of becoming a member, and go
 the next time that person opens Nova after becoming normal, so no open page is closed under them.
-Membership can last a number of days, weeks or months (30 days each), or forever. You choose when
-you make someone a member, and can change it by clicking the end date. When it runs out the key
+Member and Elite can last a number of days, weeks or months (30 days each), or forever. You choose when
+you give it to someone, and can change it by clicking the end date. When it runs out the key
 becomes normal by itself; the person keeps the same code.
 Tabs are a convenience shown by the page, not a security boundary: the data limit is
 what the server enforces.
@@ -66,6 +67,9 @@ what the server enforces.
 - A new key is shown once. Only its hash is saved, so write it down.
 - **Block** disconnects someone at once and tells them their key is blocked. The key is kept, so
   Unblock lets them straight back in.
+- **Reset** gives someone a new key, for when theirs was lost or shared. The old one stops working at
+  once; their type, membership, block and saved data stay. This also works for codes in `ACCESS_CODES`.
+- **Customize** changes this page's title, colors and sections. It's saved in `data/look.json`.
 - Removing a key disconnects that person at once. This also works for codes in `ACCESS_CODES`.
 - The history holds the last 1000 events. Ping covers the last 30 minutes and resets on restart.
 - Keys and history are saved in `data/`, or in `DATA_DIR` if you set it. Git ignores that folder.
@@ -117,6 +121,7 @@ The three-dot menu has the rest, and is for everyone:
 
 - **Nova's own pages** open in tabs: `nova://history`, `nova://downloads`, `nova://performance` and
   `nova://settings`. They are part of `index.html`, not sites.
+- **Nova AI** (`nova://ai`, Alt+A) is a chat for elite members. See below.
 - **Command palette** (Alt+K) finds commands, tabs, bookmarks and history.
 - **Reader mode** shows only the article. **Developer tools** have a console, elements and network
   list for the open site; console code goes through Scramjet, so it sees the site and not Nova.
@@ -127,6 +132,19 @@ The three-dot menu has the rest, and is for everyone:
 - **Wisp server** in the settings lets someone use another one instead of Nova's. It's tested by
   opening a site through it before it's saved. Nova's daily limits, pauses and blocked sites
   only apply to Nova's own server.
+- **Right-click inside a site** for save, print, reading mode, QR code, translate, page source and
+  inspect. Links, pictures, text boxes and selected text keep the browser's menu, and Shift always gives it.
+  Ctrl+R, S, P and U work on the open site; F5 reloads Nova itself. Translating goes through Google, which sees the address.
+- **Site information** (the button in the address bar) shows whether the connection is encrypted, deletes one
+  site's cookies and saved data, and sets whether it may show notifications.
+  To the browser all sites opened through Nova are one site, so Nova asks for each of them itself. The camera,
+  microphone and location stay blocked for every site.
+- **Data left today** opens from the amount in the top bar: exact numbers, when it fills up again, and roughly
+  what it's enough for.
+- **Send to your device** passes a page to another device using the same key. It waits in the
+  server's memory for up to 7 days, and is never written to disk. Not in the free version.
+- **Profile** (the round icon) shows the account, and lets people pick a username, color, icon or
+  picture. These stay in the browser: the admin page still shows the name on the key.
 - **Install as an app**, in browsers that support it. The app belongs to one address, so it stops
   working when a quick tunnel gets a new one.
 
@@ -137,9 +155,15 @@ export everything except site logins and the Wisp server to a file, and import t
 are checked and rebuilt, since anyone could have edited them. Every shortcut can be
 changed. They use Alt because browsers keep keys like Ctrl+T and Ctrl+W for themselves.
 
-Bookmarks (the star) are for everyone. Settings has five looks for them, and a bookmarks bar
+Bookmarks (the star, or "Add shortcut" on the home screen) are for everyone. Settings has five looks for them. The bookmarks bar has folders and dragging, and can be hidden
 (Alt+Shift+B). Bookmarks, pinned tabs and themes stay in that browser
-and are never sent to Nova. Logging out keeps them unless the person ticks the box to delete them.
+and are never sent to Nova.
+
+People who share a browser don't see each other's data. Logging out, or signing in with another
+key, encrypts the last person's data and puts it away until they're back (`public/account.js`).
+Each account's encryption key comes from the server, made from a secret in `data/`. If that folder is lost,
+data that was put away can't be opened again. The free version has no accounts, so everyone using
+it in one browser shares its data.
 
 ## Versions
 
@@ -210,6 +234,13 @@ ping, not which sites. Wrong codes are recorded with the IP address.
 | `public/menu.js` | Three-dot menu, command palette, now playing, screenshots, about:blank, installing |
 | `public/sound.js` | Muting one tab |
 | `public/wisp.js` | Using another Wisp server |
+| `public/page-menu.js`, `public/qr.js` | Right-clicking inside a site, QR codes |
+| `public/data-panel.js` | What the "GB left" button shows |
+| `public/site-info.js` | The button in the address bar: connection, cookies and permissions of a site |
+| `devices.js`, `public/devices.js` | Sending a page to another device |
+| `ai.js`, `public/ai.js` | Nova AI: the part that talks to OpenAI, and the chat page |
+| `public/profile.js` | The profile icon, username and look |
+| `public/account.js` | Keeping the data of people who share a browser apart |
 | `public/backup.js` | Exporting and importing someone's data |
 | `public/tour.js` | The walkthrough |
 | `public/reader.js`, `public/devtools.js` | Reader mode and developer tools |
@@ -217,9 +248,25 @@ ping, not which sites. Wrong codes are recorded with the IP address.
 | `public/games.html` | Games for people with a key |
 | `public/free-games.html`, `public/games-list.js`, `public/play.html`, `public/play.js` | Open-source games for the free version |
 | `public/admin.html`, `public/admin.js` | Admin page |
+| `public/colors.js` | Ready-made colors, shared by Nova and the admin page |
 | `public/reconnect.js` | Reopens the Wisp connection when it drops |
 | `public/sw.js` | Service worker that routes proxy requests |
 | `public/style.css` | Styles |
+
+## Nova AI
+
+Elite members can chat at `nova://ai`. It uses OpenAI's API, which you pay for: make a key at
+platform.openai.com and add it under Nova AI on the admin page, which also shows whether the key
+works and the ping to OpenAI. A ChatGPT subscription doesn't include the API.
+
+- The key is saved in `data/ai.json` and never sent to a browser. It isn't a hash, because Nova has
+  to use it, so don't share that file. A new key replaces the old one only if OpenAI accepts it.
+- Limits: `AI_DAILY_MESSAGES` each and `AI_TOTAL_DAILY_MESSAGES` together. Set a spending limit at
+  OpenAI as well.
+- Unlike the sites people open, chats do pass through the server in readable form. Nova doesn't save
+  or log them; it keeps only how many messages each person sent today. The chat is saved in the
+  person's browser. OpenAI gets the chat and a code that stands for the person, not their name.
+- `AI_MODEL` picks the model.
 
 ## Terms of Use
 

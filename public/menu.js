@@ -11,7 +11,7 @@ const canUse = (action) => tabsAllowed || !action.members;
 // null is a line. Everything here is also in the command palette.
 const MENU = [
 	"new-tab", "reopen-tab", "new-group", null,
-	"history", "downloads", "performance", null,
+	"ai", "history", "downloads", "performance", null,
 	"bookmark", "bookmarks-bar", "mute", null,
 	"palette", "reader", "screenshot", "devtools", null,
 	"vertical", "customize", "blank-tab", "blank-nova", "install", null,
@@ -26,6 +26,8 @@ function openMainMenu() {
 		if (!canUse(action) || action.hidden?.()) return undefined;
 		return { label: labelOf(action), hint: keysHint(action), disabled: action.disabled?.(), action: () => runAction(action) };
 	}).filter((item) => item !== undefined).filter((item, i, all) => item || (all[i - 1] && i < all.length - 1));
+	const who = signedInName ? ["Signed in as ", make("b", {}, shownName())] : usingFree ? ["Free version, not signed in"] : null;
+	if (who) items.unshift(make("p", { className: "menu-who" }, make("span", {}, ...who), tabsAllowed ? make("i", {}, MEMBER_NAMES[usage?.type] ?? "Member") : ""), null);
 	openMenu(right - 320, bottom + 4, items, "main-menu");
 }
 $("menu-btn").addEventListener("click", openMainMenu);

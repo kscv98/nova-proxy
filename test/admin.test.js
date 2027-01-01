@@ -342,3 +342,89 @@ test("a blocked key can't be used until it's unblocked, even after a restart", (
 	guard.removeKey("jo");
 	assert.equal(guard.signIn(request(), guard.addKey("jo").key).status, 200);
 });
+
+test("resetting a key swaps only the code, and survives a restart", (t) => {
+	const dir = tempDir(t);
+	const guard = make(createStore(dir));
+	const { key: old } = guard.addKey("carol", "member", 30);
+	const until = guard.overview(request()).people.find((p) => p.name === "carol").memberUntil;
+	const [alice, carol] = [fakeSocket(), fakeSocket()];
+	guard.track("alice", alice);
+	guard.track("carol", carol);
+	const cookie = withCookie(guard, "carol");
+	const account = guard.accountFor(cookie);
+
+	const { status, key } = guard.resetKey("carol");
+	assert.equal(status, 200);
+	assert.notEqual(key, old);
+	assert.ok(carol.destroyed && !alice.destroyed);
+	assert.equal(guard.checkUpgrade(cookie).status, 401);
+	for (const now of [guard, make(createStore(dir))]) {
+		assert.equal(now.signIn(request(), old).status, 401);
+		assert.equal(now.signIn(request(), key).name, "carol");
+		const person = now.overview(request()).people.find((p) => p.name === "carol");
+		assert.deepEqual([person.type, person.memberUntil], ["member", until]);
+		assert.deepEqual(now.accountFor(withCookie(now, "carol")), account);
+	}
+	assert.equal(guard.resetKey("nobody").status, 404);
+	alice.destroy();
+});
+
+test("resetting works for .env codes, blocked people and Discord keys", (t) => {
+	const dir = tempDir(t);
+	const guard = make(createStore(dir));
+	const { key } = guard.resetKey("alice");
+	guard.claimKey({ id: "123456789", username: "dana" });
+	guard.setBlocked("dana", true);
+	const dana = guard.resetKey("dana").key;
+	const later = make(createStore(dir));
+	assert.equal(later.signIn(request(), "alice-code-123").status, 401);
+	assert.equal(later.signIn(request(), key).name, "alice");
+	assert.equal(later.signIn(request(), dana).status, 403);
+	assert.equal(later.claimKey({ id: "123456789", username: "dana2" }).status, 409);
+	assert.equal(later.overview(request()).people.find((p) => p.name === "dana").source, "discord");
+	assert.equal(later.resetKey("alice").status, 200); // again, now that it isn't from .env
+	assert.equal(make(createStore(dir)).signIn(request(), key).status, 401);
+});
+
+test("if a reset can't be saved, the old key goes on working", () => {
+	const store = createStore();
+	const guard = make(store);
+	const { key } = guard.addKey("carol");
+	store.saveKeys = () => { throw new Error("disk full"); };
+	assert.throws(() => guard.resetKey("carol"));
+	assert.throws(() => guard.resetKey("alice"));
+	assert.equal(guard.signIn(request(), key).name, "carol");
+	assert.equal(guard.signIn(request(), "alice-code-123").name, "alice");
+	assert.equal(store.removed.length, 0);
+});
+
+test("the admin page's look is checked and saved", (t) => {
+	const dir = tempDir(t);
+	const guard = make(createStore(dir));
+	const colors = { accent: "#ff0000", accent2: "#00ff00", bg: "#000000", panel: "#111111" };
+	const order = ["keys", "safety", "free", "bugs", "history", "ai"];
+	for (const bad of [null, "x", { title: "x".repeat(41) }, { colors: { ...colors, bg: "red;}" } }, { order: ["keys"] }, { order: [...order.slice(1), "x"] }, { hidden: ["keys", "keys"] }, { compact: 1 }]) assert.equal(guard.setLook(bad).status, 400);
+	assert.equal(guard.setLook({ title: " HQ ", colors: { ...colors, extra: 1 }, order, hidden: ["free"], compact: true }).status, 200);
+	assert.deepEqual(make(createStore(dir)).overview(request()).look, { title: "HQ", compact: true, order, hidden: ["free"], colors });
+});
+
+test("elite members get 15 GB, and can have an end date", (t) => {
+	const dir = tempDir(t);
+	let time = Date.now();
+	const deps = { now: () => time };
+	const guard = make(createStore(dir), deps);
+	assert.equal(guard.addKey("erin", "elite", 7).status, 201);
+	assert.equal(guard.setKeyType("alice", "elite").status, 200);
+	const later = make(createStore(dir), deps);
+	const person = (name) => later.overview(request()).people.find((p) => p.name === name);
+	const MB = 1024 * 1024;
+	assert.deepEqual([person("erin").type, person("erin").dailyLimit], ["elite", 15000 * MB]);
+	assert.equal(later.usageFor(withCookie(later, "alice")).type, "elite");
+	time += 8 * 24 * 60 * 60 * 1000;
+	assert.deepEqual([person("erin").type, person("erin").dailyLimit], ["normal", 5000 * MB]);
+	assert.equal(later.overview(request()).history.find((e) => e.type === "member-ended").keyType, "elite");
+	assert.equal(person("alice").type, "elite"); // forever
+	assert.equal(later.setKeyType("alice", "member", 3).status, 200);
+	assert.deepEqual([person("alice").type, person("alice").dailyLimit], ["member", 10000 * MB]);
+});

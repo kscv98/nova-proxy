@@ -11,6 +11,17 @@ const seen = (...ids) => ids.map($).find((node) => node.getClientRects().length)
 const keysFor = (id) => keysText(shortcutFor(actionById(id)));
 const feature = (name, text, id) => make("li", {}, make("b", {}, name), id && canUse(actionById(id)) && shortcutFor(actionById(id)) ? make("kbd", {}, keysFor(id)) : "", make("span", {}, text));
 
+// A mouse with its right button lit up.
+function rightClickPicture() {
+	const mouse = drawIcon("M12 3a6 6 0 0 0-6 6v6a6 6 0 0 0 12 0V9a6 6 0 0 0-6-6zM12 3v7M6 10h12");
+	const button = document.createElementNS("http://www.w3.org/2000/svg", "path");
+	button.setAttribute("d", "M12 3a6 6 0 0 1 6 6v1h-6z");
+	button.setAttribute("class", "lit");
+	mouse.prepend(button);
+	return mouse;
+}
+const noMouse = () => matchMedia("(hover: none)").matches;
+
 // at: what to point at. Steps whose target isn't there, or that need a member key, are skipped.
 const TOUR = [
 	{
@@ -27,27 +38,34 @@ const TOUR = [
 		body: () => ["Type a site like wikipedia.org, or anything you want to search for. Click the empty box to see your most frequent searches."],
 	},
 	{
-		title: "Tabs can do a lot",
-		at: () => seen("tabs"),
+		title: () => noMouse() ? "Press and hold a tab" : "Right-click a tab",
+		at: () => seen("tabs") && ($("tab-list").querySelector(".tab.active") ?? $("tabs")),
 		body: () => [
-			make("p", {}, "Right-click a tab for everything it can do:"),
+			make("div", { className: "tour-click" }, noMouse() ? "" : rightClickPicture(), make("p", {}, "Every tab has a hidden menu. This is where you find:")),
 			make("ul", {},
 				feature("Mute", "just that tab", "mute"),
 				feature("Split view", "two sites side by side"),
 				feature("Groups", "keep tabs together and hide them", "new-group"),
-				feature("Pin", "comes back next time")),
+				feature("Pin", "comes back next time"),
+				feature("Duplicate", "or close all the tabs to the right")),
+			make("p", {}, `${noMouse() ? "Holding" : "Right-clicking"} works on groups and bookmarks too.`),
 			make("p", {}, `Closed one by accident? ${shortcutFor(actionById("reopen-tab")) ? `Press ${keysFor("reopen-tab")}.` : "Reopen it from the menu."}`),
 		],
 	},
 	{
 		title: "Keep your favorite sites",
 		at: () => seen("star-btn"),
-		body: () => ["Open a site and click the star to bookmark it. In the settings you can pick how bookmarks look and turn on a bookmarks bar."],
+		body: () => ["Open a site and click the star to bookmark it. It lands in the bar below, where you can right-click it to put it in a folder. The settings have more looks for your home screen."],
 	},
 	{
 		title: "Your data for today",
 		at: () => seen("data-left"),
-		body: () => ["This is how much you can still load today. Videos use the most, so a lower quality makes it last longer. It fills up again every day."],
+		body: () => ["This is how much you can still load today. Videos use the most, so a lower quality makes it last longer. It fills up again every day. Click it for the details."],
+	},
+	{
+		title: "This is you",
+		at: () => seen("profile-btn"),
+		body: () => ["Click it to see your account, pick a username and change how your icon looks. You log out here too."],
 	},
 	{
 		title: "Everything else is in here",
@@ -69,7 +87,7 @@ const TOUR = [
 	{
 		title: "Good to know",
 		body: () => [
-			make("p", {}, "Your history, bookmarks and settings stay on this computer. In the settings you can export them to another computer, or delete them. If others use this computer, delete them when you log out."),
+			make("p", {}, "Your history, bookmarks and settings stay on this computer. In the settings you can export them to another computer, or delete them. If others use this computer, log out when you're done: that locks yours away until you're back."),
 			make("p", {}, "Don't rely on Nova to be anonymous, and be careful with passwords: sites opened through Nova aren't as separate as in a normal browser."),
 		],
 	},
@@ -91,7 +109,7 @@ function startTour() {
 
 function showTourStep() {
 	const step = tourSteps[tourAt], last = tourAt === tourSteps.length - 1;
-	$("tour-title").textContent = step.title;
+	$("tour-title").textContent = typeof step.title === "function" ? step.title() : step.title;
 	$("tour-body").replaceChildren(...step.body());
 	$("tour-count").textContent = `${tourAt + 1} of ${tourSteps.length}`;
 	$("tour-back").hidden = !tourAt;

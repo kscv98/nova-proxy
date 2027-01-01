@@ -18,8 +18,10 @@ const MIN_ADMIN_KEY_LENGTH = 16;
 const ADMIN_SESSION_MS = 8 * 60 * 60 * 1000;
 const PING_EVERY_MS = 15 * 1000;
 const PINGS_KEPT = 120; // per person: 30 minutes
-// Normal keys get the basic allowance. Members get more data and tabs.
-export const KEY_TYPES = ["normal", "member"];
+// Normal keys get the basic allowance. Members get more data and tabs, elite members
+// the same with even more data. Both can have an end date.
+export const KEY_TYPES = ["normal", "member", "elite"];
+const isMember = (type) => type === "member" || type === "elite";
 const MAX_MEMBER_DAYS = 3650;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -80,6 +82,14 @@ export function loadSettings(env = process.env) {
 		maxSockets: positiveInt(env, "MAX_SOCKETS", 100),
 		dailyBytes: positiveInt(env, "DAILY_MB_PER_USER", 5000) * 1024 * 1024,
 		memberDailyBytes: positiveInt(env, "MEMBER_DAILY_MB", 10000) * 1024 * 1024,
+		eliteDailyBytes: positiveInt(env, "ELITE_DAILY_MB", 15000) * 1024 * 1024,
+		// Nova AI. Its key is set on the admin page, not here.
+		ai: {
+			model: env.AI_MODEL || "gpt-6-luna",
+			baseUrl: (env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, ""),
+			dailyEach: positiveInt(env, "AI_DAILY_MESSAGES", 100),
+			dailyTotal: positiveInt(env, "AI_TOTAL_DAILY_MESSAGES", 500),
+		},
 		// The free version (switched on from the admin page) needs no key.
 		freeDailyBytes: positiveInt(env, "FREE_DAILY_MB", 1000) * 1024 * 1024, // each
 		freeTotalBytes: positiveInt(env, "FREE_TOTAL_DAILY_MB", 20000) * 1024 * 1024, // all together
@@ -238,6 +248,16 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		return "free:" + createHmac("sha256", store.free.secret).update(ip).digest("hex").slice(0, 16);
 	}
 
+	// For keeping people who share a browser apart, see public/account.js. The key opens
+	// that account's saved data. It goes by name, so replacing someone's key loses nothing.
+	function accountFor(req) {
+		const name = settings.openAccess ? null : sessionName(req);
+		if (!name && !settings.openAccess && (!store.free.enabled || isBlocked(req))) return null;
+		const who = name ? "key:" + name : settings.openAccess ? "open" : "free";
+		const derive = (use) => createHmac("sha256", store.free.secret).update(`account:${use}:${who}`).digest("hex");
+		return { id: derive("id").slice(0, 32), key: derive("key") };
+	}
+
 	// Who is asking: a key's name, a free visitor, or null for nobody.
 	function userOf(req) {
 		if (settings.openAccess) return `ip:${clientIp(req)}`;
@@ -282,8 +302,8 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 	// works after a restart or if the computer was asleep when it passed.
 	const memberEnded = (name) => store.memberUntil[name] <= now(); // false when there's no end date
 	const typeOf = (name) => isFree(name) ? "free"
-		: store.types[name] === "member" && keys.has(name) && !memberEnded(name) ? "member" : "normal";
-	const limitFor = (name) => ({ free: settings.freeDailyBytes, member: settings.memberDailyBytes, normal: settings.dailyBytes })[typeOf(name)];
+		: isMember(store.types[name]) && keys.has(name) && !memberEnded(name) ? store.types[name] : "normal";
+	const limitFor = (name) => ({ free: settings.freeDailyBytes, member: settings.memberDailyBytes, elite: settings.eliteDailyBytes, normal: settings.dailyBytes })[typeOf(name)];
 
 	// Anyone can send a fake "X-Real-IP" header, so it only counts when you've
 	// said which header your own reverse proxy sets AND the request came from
@@ -386,9 +406,9 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 	// How long someone is a member: a number of days from now, or null for forever.
 	const validDays = (days) => days === null || (Number.isInteger(days) && days >= 1 && days <= MAX_MEMBER_DAYS);
 	const saveType = (name, type, until) => {
-		if (type === "member") store.types[name] = type;
+		if (isMember(type)) store.types[name] = type;
 		else delete store.types[name];
-		if (type === "member" && until) store.memberUntil[name] = until;
+		if (isMember(type) && until) store.memberUntil[name] = until;
 		else delete store.memberUntil[name];
 	};
 
@@ -397,7 +417,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		const ended = Object.keys(store.memberUntil).filter(memberEnded);
 		if (!ended.length) return;
 		for (const name of ended) {
-			record("member-ended", { name, until: store.memberUntil[name] });
+			record("member-ended", { name, keyType: store.types[name], until: store.memberUntil[name] });
 			saveType(name, "normal");
 		}
 		try { store.saveKeys(); } catch (err) { log(`[security] can't save ended memberships: ${err.message}`); }
@@ -410,7 +430,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		if (keys.has(name)) return { status: 409 };
 		const key = randomBytes(12).toString("base64url");
 		const entry = { name, hash: hashOf(key), addedAt: now(), ...(discordId && { discordId }) };
-		const until = type === "member" && days ? now() + days * DAY_MS : null;
+		const until = isMember(type) && days ? now() + days * DAY_MS : null;
 		store.keys.push(entry);
 		saveType(name, type, until);
 		if (discordId) store.claims[discordId] = { name, at: now() };
@@ -469,7 +489,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		if (!keys.has(name)) return { status: 404 };
 		if (!KEY_TYPES.includes(type) || !validDays(days)) return { status: 400 };
 		tidyMembers();
-		const until = type === "member" && days ? now() + days * DAY_MS : null;
+		const until = isMember(type) && days ? now() + days * DAY_MS : null;
 		const before = { type: typeOf(name), until: store.memberUntil[name] ?? null };
 		if (before.type === type && before.until === until) return { status: 200 };
 		saveType(name, type, until);
@@ -497,6 +517,54 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		}
 		record(on ? "key-blocked" : "key-unblocked", { name });
 		store.saveKeys();
+		return { status: 200 };
+	}
+
+	// A new code for the same person. Everything else about them stays, and their saved
+	// data too: account.js on the page goes by name.
+	function resetKey(name) {
+		const old = keys.get(name);
+		if (!old) return { status: 404 };
+		const key = randomBytes(12).toString("base64url");
+		const index = store.keys.findIndex((entry) => entry.name === name);
+		const before = store.keys[index];
+		const entry = { ...before, name, hash: hashOf(key), addedAt: old.addedAt ?? now() };
+		if (before) store.keys[index] = entry;
+		else store.keys.push(entry);
+		// .env still lists the old code, so remember not to accept it after a restart.
+		const forget = old.source === "env" && !store.removed.includes(old.hash);
+		if (forget) store.removed.push(old.hash);
+		try {
+			store.saveKeys();
+		} catch (err) {
+			// The old code goes on working, or they'd have a new one that dies at the next restart.
+			if (before) store.keys[index] = before;
+			else store.keys.pop();
+			if (forget) store.removed.pop();
+			throw err;
+		}
+		// The code is part of what cookies are signed with, so this logs them out everywhere.
+		keys.set(name, { hash: entry.hash, addedAt: entry.addedAt, source: entry.discordId ? "discord" : "panel" });
+		for (const connection of [...connections]) if (connection.user === name) connection.socket.destroy();
+		record("key-reset", { name });
+		return { status: 200, key };
+	}
+
+	// How the admin page looks. Saved here rather than in the browser, so it's the same on
+	// every computer and no proxied site can change it. The page puts colors into its CSS,
+	// so only real colors get through.
+	const SECTIONS = ["safety", "free", "bugs", "keys", "history", "ai"];
+	const COLOR_NAMES = ["accent", "accent2", "bg", "panel"];
+	// A section that's newer than the saved look goes at the bottom.
+	const currentLook = () => store.look && { ...store.look, order: [...store.look.order, ...SECTIONS.filter((name) => !store.look.order.includes(name))] };
+	function setLook(look) {
+		if (!look || typeof look !== "object") return { status: 400 };
+		const { title = "", compact = false, colors = null, order = SECTIONS, hidden = [] } = look;
+		const sections = (list) => Array.isArray(list) && new Set(list).size === list.length && list.every((name) => SECTIONS.includes(name));
+		if (typeof title !== "string" || title.length > 40 || typeof compact !== "boolean") return { status: 400 };
+		if (!sections(order) || order.length !== SECTIONS.length || !sections(hidden)) return { status: 400 };
+		if (colors !== null && !COLOR_NAMES.every((name) => /^#[0-9a-f]{6}$/i.test(colors?.[name]))) return { status: 400 };
+		store.saveLook({ title: title.trim(), compact, order, hidden, colors: colors && Object.fromEntries(COLOR_NAMES.map((name) => [name, colors[name]])) });
 		return { status: 200 };
 	}
 
@@ -583,6 +651,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 				// Behind Cloudflare without REAL_IP_HEADER, everyone looks like one visitor.
 				sharedAddress: Boolean(req && !settings.realIpHeader && req.headers["cf-connecting-ip"]),
 			},
+			look: currentLook(),
 			bugs: store.bugs.toReversed(),
 			removedClaims: removedClaims(),
 			people: [...names].map((name) => ({
@@ -748,7 +817,7 @@ export function createGuard(settings, { now = Date.now, log = console.log, store
 		});
 	}
 
-	return { sessionName, isBlocked, setBlocked, sessionCookie, signIn, signOut, checkUpgrade, usageFor, track, setKeyType, noteSiteConnection, startLockdown, endLockdown, lockdownState, setLockdownAuto, watchPing, isAdmin, isBot, claimKey, allowClaim, endAdmin, addKey, removeKey, overview, setFree, freeOffer, addBug, removeBug };
+	return { sessionName, isBlocked, setBlocked, sessionCookie, signIn, signOut, checkUpgrade, usageFor, track, setKeyType, noteSiteConnection, startLockdown, endLockdown, lockdownState, setLockdownAuto, watchPing, isAdmin, isBot, claimKey, allowClaim, endAdmin, addKey, removeKey, resetKey, setLook, overview, setFree, freeOffer, accountFor, addBug, removeBug };
 }
 
 // ---------------------------------------------------------------------------

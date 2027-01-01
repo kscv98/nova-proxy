@@ -7,6 +7,11 @@
 
 const jumpTo = (tab) => { if (tab) switchTo(tab); };
 
+// The browser's own keys for these. "late" lets a site use them first: Ctrl+S in a
+// document editor should save the document.
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+const command = (code) => `${isMac ? "Meta" : "Ctrl"}+${code}`;
+
 // Everything Nova can do from the menu, the command palette or a shortcut.
 // members: only with a member key. hidden and disabled are asked each time.
 const noSite = () => !activeTab || activeTab.home;
@@ -21,13 +26,26 @@ const ACTIONS = [
 	{ id: "history", group: "Pages", label: "History", keys: "Alt+KeyH", run: () => togglePage("history") },
 	{ id: "downloads", group: "Pages", label: "Downloads", keys: "Alt+Shift+KeyD", run: () => togglePage("downloads") },
 	{ id: "performance", group: "Pages", label: "Performance", keys: "Alt+KeyP", run: () => togglePage("performance") },
+	{ id: "data", group: "Pages", label: "Data left today", keys: "", hidden: () => $("data-left").hidden, run: () => openDataPanel() },
+	{ id: "ai", group: "Pages", label: "Nova AI", keys: "Alt+KeyA", hidden: () => !isElite(), run: () => togglePage("ai") },
 	{ id: "settings", group: "Pages", label: "Settings", keys: "Alt+Comma", run: () => togglePage("settings") },
+	{ id: "back", group: "This page", label: "Back", keys: isMac ? "Meta+BracketLeft" : "Alt+ArrowLeft", late: true, run: () => $("back-btn").click() },
+	{ id: "forward", group: "This page", label: "Forward", keys: isMac ? "Meta+BracketRight" : "Alt+ArrowRight", late: true, run: () => $("fwd-btn").click() },
+	{ id: "reload", group: "This page", label: "Reload", keys: command("KeyR"), late: true, disabled: noSite, run: () => $("reload-btn").click() },
+	{ id: "save-page", group: "This page", label: "Save as…", keys: command("KeyS"), late: true, disabled: noSite, run: () => savePage() },
+	{ id: "print", group: "This page", label: "Print…", keys: command("KeyP"), late: true, disabled: noSite, run: () => printPage() },
+	{ id: "source", group: "This page", label: "View page source", keys: command("KeyU"), late: true, disabled: noSite, run: () => showSource(activeTab, siteOf(activeTab)) },
+	{ id: "translate", group: "This page", label: () => activeTab && isTranslated(siteOf(activeTab)) ? "Show original" : "Translate to English", keys: "", disabled: noSite, run: () => translatePage() },
+	{ id: "site-info", group: "This page", label: "Site information", keys: "", disabled: noSite, run: () => openSiteInfo() },
+	{ id: "qr", group: "This page", label: "Create QR code for this page", keys: "", disabled: noSite, run: () => showQr() },
+	{ id: "send", group: "This page", label: "Send to your device", keys: "", hidden: () => !hasDevices, disabled: noSite, run: () => openDeviceMenu(innerWidth / 2 - 150, 120) },
 	{ id: "reader", group: "Tools", label: () => activeTab?.page === "reader" ? "Close reader mode" : "Reader mode", keys: "Alt+KeyR", disabled: () => noSite() && activeTab?.page !== "reader", run: () => toggleReader() },
 	{ id: "screenshot", group: "Tools", label: "Take a screenshot", keys: "Alt+KeyS", run: () => takeScreenshot() },
 	{ id: "devtools", group: "Tools", label: "Developer tools", keys: "Alt+KeyI", run: () => toggleTools() },
 	{ id: "blank-tab", group: "Tools", label: "Only this tab in about:blank", keys: "Alt+KeyO", disabled: () => !activeTab || !siteOf(activeTab), run: () => openInBlank(activeTab) },
 	{ id: "blank-nova", group: "Tools", label: "All of Nova in about:blank", keys: "Alt+Shift+KeyO", run: () => openAllInBlank() },
 	{ id: "install", group: "Tools", label: "Install Nova as an app", keys: "", hidden: () => Boolean(embedded) || isInstalled(), run: () => installNova() },
+	{ id: "profile", group: "Tools", label: "Profile", keys: "", run: () => openProfile() },
 	{ id: "customize", group: "Tools", label: "Customize colors", keys: "Alt+KeyC", members: true, run: () => $("customize-btn").click() },
 	{ id: "tour", group: "Tools", label: "Take the tour", keys: "", run: () => startTour() },
 	{ id: "bug", group: "Tools", label: "Report a bug", keys: "", run: () => openBugReport() },
@@ -50,7 +68,6 @@ const actionById = (id) => ACTIONS.find((action) => action.id === id);
 // ---------------------------------------------------------------------------
 // Reading keys
 // ---------------------------------------------------------------------------
-const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const MODIFIERS = [["ctrlKey", "Ctrl", "Ctrl"], ["altKey", "Alt", isMac ? "Option" : "Alt"], ["shiftKey", "Shift", "Shift"], ["metaKey", "Meta", isMac ? "Cmd" : "Win"]];
 const KEY_NAMES = {
 	Comma: ",", Period: ".", Slash: "/", Backslash: "\\", Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]",
@@ -102,7 +119,7 @@ function readSettings(saved = readSaved(SETTINGS_KEY, {})) {
 	const size = saved?.readerSize;
 	return {
 		history: saved?.history !== false, searches: saved?.searches !== false, vertical: saved?.vertical === true,
-		bookmarksBar: saved?.bookmarksBar === true, bookmarkStyle: Object.hasOwn(BOOKMARK_STYLES, saved?.bookmarkStyle) ? saved.bookmarkStyle : "tiles",
+		bookmarksBar: saved?.bookmarksBar !== false, bookmarkStyle: Object.hasOwn(BOOKMARK_STYLES, saved?.bookmarkStyle) ? saved.bookmarkStyle : "tiles",
 		readerSize: Number.isInteger(size) && size >= 14 && size <= 28 ? size : 18, shortcuts,
 	};
 }
@@ -128,13 +145,25 @@ function showShortcutHints() {
 // ---------------------------------------------------------------------------
 // Added to our page and to every page inside a tab, or shortcuts would stop
 // working as soon as someone clicks into a site.
-function onShortcut(e) {
+// Listeners run in the order they were added. Adding this one again on every event puts
+// it after the site's own, so the site can use the event first.
+function goLast(page, type, listener) {
+	page.removeEventListener(type, listener);
+	page.addEventListener(type, listener);
+}
+const onShortcut = (e) => {
+	goLast(e.currentTarget, "keydown", onLateShortcut);
+	useShortcut(e, false);
+};
+const onLateShortcut = (e) => useShortcut(e, true); // after the site had its turn
+function useShortcut(e, late) {
 	if (!e.isTrusted || $("bar").hidden) return; // sites can't press keys for people
 	if (!e.altKey && !e.ctrlKey && !e.metaKey && !/^F\d/.test(e.code)) return; // just typing
 	if (listening && activeTab?.page === "settings") return; // they're choosing new keys
 	const keys = keysOf(e);
 	const action = keys && ACTIONS.find((a) => canUse(a) && shortcutFor(a) === keys);
-	if (!action || !activeTab) return;
+	if (!action || !activeTab || Boolean(action.late) !== late) return;
+	if (late && (e.defaultPrevented || action.disabled?.())) return; // the browser does it
 	const dialog = document.querySelector("dialog[open]");
 	if (dialog && dialog.id !== `${action.id}-dialog`) return;
 	e.preventDefault();

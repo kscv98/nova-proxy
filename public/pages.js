@@ -11,12 +11,16 @@ const PAGES = {
 	downloads: { title: "Downloads", render: () => renderDownloads() },
 	settings: { title: "Settings", render: () => renderSettings() },
 	performance: { title: "Performance", render: () => startMeasuring() },
-	reader: { title: "Reader", render: () => {} }, // drawn by reader.js, over the site it came from
+	ai: { title: "Nova AI", render: () => renderAi() },
+	// Made from a site, so they can't be opened by typing nova://…
+	reader: { title: "Reader", render: () => {}, fromSite: true }, // drawn by reader.js, over the site it came from
+	source: { title: "Page source", render: () => {}, fromSite: true }, // drawn by page-menu.js
 };
 const pageOpen = (name) => tabs.some((tab) => tab.page === name);
 
 // What the address bar says for a tab.
 function shownAddress(tab) {
+	if (tab.page === "source") return `view-source:${sourceOf}`;
 	if (tab.page && tab.page !== "reader") return `nova://${tab.page}`;
 	return tab.home && !tab.page ? "" : tab.address;
 }
@@ -258,7 +262,7 @@ function renderPerformance() {
 // ---------------------------------------------------------------------------
 const DATA_KEYS = {
 	history: ["nova:history"], downloads: ["nova:downloads"], bookmarks: ["nova:bookmarks"], tabs: ["nova:pins", "nova:groups"],
-	look: ["nova:theme", "nova:fireworks-off"], settings: ["nova:settings", "nova:wisp"], sites: [],
+	look: ["nova:theme", "nova:profile", "nova:fireworks-off"], settings: ["nova:settings", "nova:wisp", "nova:sites"], ai: ["nova:ai-chat"], sites: [],
 };
 $("data-form").addEventListener("submit", async (e) => {
 	e.preventDefault();
@@ -268,18 +272,15 @@ $("data-form").addEventListener("submit", async (e) => {
 	const gone = chosen.flatMap((kind) => DATA_KEYS[kind]);
 	pinsRestored = false; // or closing or drawing tabs would save them again
 	if (chosen.includes("sites")) {
-		// Sites keep their logins in the same storage. The server's answer empties all of
-		// it, so keep Nova's own and put it back. Sites close first so none saves again.
-		const kept = Object.keys(localStorage).filter((key) => key.startsWith("nova:")).map((key) => [key, localStorage.getItem(key)]);
+		// Sites keep their logins in the same storage as Nova's own things. Sites close
+		// first so none saves again.
 		for (const tab of tabs) tab.iframe.remove();
 		try {
-			const res = await fetch("/api/site-data", { method: "DELETE" });
-			if (!res.ok) throw new Error();
+			await emptyBrowser("/api/site-data", savedEntries((key) => key.startsWith("nova:")));
 		} catch {
 			alert("Couldn't reach Nova, so nothing was deleted.");
 			return location.reload();
 		}
-		for (const [key, value] of kept) try { localStorage.setItem(key, value); } catch {}
 	}
 	for (const key of gone) localStorage.removeItem(key);
 	location.reload();

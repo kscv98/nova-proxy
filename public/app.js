@@ -72,6 +72,8 @@ $("terms-link").addEventListener("click", (e) => {
 const FREE_KEY = "nova:free";
 let freeOffer = null; // { dailyBytes } while the free version is on
 let usingFree = false;
+let signedInAs = null; // { id, key } for account.js
+let signedInName = ""; // the name on their key
 let blocked = false; // the owner blocked this person's key
 
 $("free-btn").addEventListener("click", () => {
@@ -86,16 +88,15 @@ async function isSignedIn() {
 	const res = await fetch("/api/session");
 	const { signedIn, openAccess, free, ...session } = await res.json();
 	blocked = Boolean(session.blocked);
+	signedInAs = session.account;
+	signedInName = session.name ?? "";
+	hasDevices = Boolean(session.name);
 	freeOffer = free;
 	usingFree = !signedIn && !blocked && Boolean(free) && localStorage.getItem(FREE_KEY) === "yes";
 	// Without keys there is nothing to log out of.
 	if (openAccess) document.querySelectorAll(".sign-out, [data-sign-out-item]").forEach((node) => { node.hidden = true; });
 	return signedIn || usingFree;
 }
-
-// Tells Nova's other browser tabs, which would stay connected until reloaded.
-const signOutChannel = new BroadcastChannel("nova:signed-out");
-signOutChannel.addEventListener("message", () => location.reload());
 
 function askSignOut() {
 	$("sign-out-forget").checked = false;
@@ -110,7 +111,6 @@ $("sign-out-form").addEventListener("submit", (e) => {
 async function signOut(forget) {
 	pinsRestored = false; // closing the tabs below mustn't count as unpinning them
 	split = null;
-	const kept = forget ? [] : KEPT_KEYS.map((key) => [key, localStorage.getItem(key)]).filter(([, value]) => value !== null);
 	// Close the games and sites first, so none can save anything while storage is cleared.
 	closeGames();
 	for (const tab of tabs.splice(0)) {
@@ -119,12 +119,8 @@ async function signOut(forget) {
 	}
 	activeTab = null;
 	try {
-		const res = await fetch("/api/session", { method: "DELETE" });
-		if (!res.ok) throw new Error(`status ${res.status}`);
-		// The server's answer clears everything we stored, so put these back.
-		for (const [key, value] of kept) try { localStorage.setItem(key, value); } catch {}
-		signOutChannel.postMessage(null);
-		location.reload();
+		await leaveAccount(forget);
+		reloadNova();
 	} catch {
 		openTab();
 		restorePins();
@@ -267,6 +263,7 @@ function watchPage(tab, page) {
 		page.addEventListener("hashchange", tab.onHashChange);
 		page.addEventListener("pointerdown", tab.onTouch, true);
 		page.addEventListener("keydown", onShortcut, true);
+		page.addEventListener("contextmenu", tab.onMenu, true);
 	} catch {
 		// Not ours to touch, for example a browser error page.
 	}
@@ -341,6 +338,9 @@ async function showVersion() {
 	}
 }
 
+// Elite members get what members get, with more data.
+const MEMBER_NAMES = { member: "Member", elite: "Elite" };
+
 async function showDataLeft() {
 	if (document.hidden) return;
 	lastUsageCheck = Date.now();
@@ -348,17 +348,21 @@ async function showDataLeft() {
 		const res = await fetch("/api/usage");
 		if (res.status === 403) return location.reload(); // just blocked: startApp shows the message
 		if (!res.ok) return;
-		const { type, memberUntil, paused, full, used, limit, resetsAt } = await res.json();
+		usage = await res.json();
+		noteUsage(usage);
+		const { type, memberUntil, paused, full, used, limit, resetsAt } = usage;
 		const own = customWisp(); // then Nova's limits and pauses don't matter for loading sites
 		showPaused(own ? null : paused);
-		if (type === "member") { allowTabs(); allowThemes(); }
+		if (MEMBER_NAMES[type]) { allowTabs(); allowThemes(); }
 		showMembership(type, memberUntil);
+		renderProfile();
+		updateAi();
 		const left = full ? 0 : Math.max(0, limit - used);
 		const badge = $("data-left");
 		// On a phone only the amount fits; the word "left" is dropped by CSS.
 		if (left > 0) badge.replaceChildren(formatBytes(left), Object.assign(document.createElement("span"), { textContent: " left" }));
 		else badge.textContent = "No data left";
-		badge.title = (full ? "Today's shared free data is used up. " : { member: memberUntil ? `Member until ${new Date(memberUntil).toLocaleDateString([], { dateStyle: "medium" })}. ` : "Member. ", free: "Free version. " }[type] ?? "") + `Used ${formatBytes(used)} of ${formatBytes(limit)} today. ` +
+		badge.title = (full ? "Today's shared free data is used up. " : MEMBER_NAMES[type] ? `${MEMBER_NAMES[type]}${memberUntil ? ` until ${new Date(memberUntil).toLocaleDateString([], { dateStyle: "medium" })}` : ""}. ` : type === "free" ? "Free version. " : "") + `Used ${formatBytes(used)} of ${formatBytes(limit)} today. ` +
 			`Resets at ${new Date(resetsAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
 		if (own) {
 			badge.textContent = "Own server";
@@ -377,15 +381,16 @@ async function showDataLeft() {
 const DAY_MS = 24 * 60 * 60 * 1000;
 function showMembership(type, until) {
 	const line = $("membership");
-	line.hidden = type !== "member";
+	const name = MEMBER_NAMES[type];
+	line.hidden = !name;
 	if (line.hidden) return;
 	const left = until - Date.now();
 	const soon = Boolean(until) && left <= 3 * DAY_MS;
 	line.classList.toggle("soon", soon);
-	if (!until) return void (line.textContent = "Member forever");
+	if (!until) return void (line.textContent = `${name} forever`);
 	const [count, unit] = left > DAY_MS ? [Math.ceil(left / DAY_MS), "day"] : [Math.max(1, Math.ceil(left / (DAY_MS / 24))), "hour"];
 	const date = new Date(until).toLocaleString([], { dateStyle: "medium", ...(soon && { timeStyle: "short" }) });
-	line.textContent = `${soon ? "Membership ends" : "Member until"} ${date} · ${count} ${unit}${count === 1 ? "" : "s"} left`;
+	line.textContent = `${!soon ? `${name} until` : type === "elite" ? "Elite ends" : "Membership ends"} ${date} · ${count} ${unit}${count === 1 ? "" : "s"} left`;
 }
 
 // The owner's safety net. Nobody can browse until it ends; check more often
@@ -453,9 +458,9 @@ function toUrl(input) {
 function navigate(input, tab = activeTab) {
 	const page = /^nova:\/*([a-z]*)\/?$/i.exec(input.trim())?.[1].toLowerCase();
 	if (page !== undefined) {
-		if (page in PAGES && page !== "reader") return openPage(page);
+		if (Object.hasOwn(PAGES, page) && !PAGES[page].fromSite) return openPage(page);
 		if (!page || page === "home" || page === "newtab") return goHome();
-		return toast(`Nova has no page called "${page}". Try nova://${Object.keys(PAGES).filter((name) => name !== "reader").join(", nova://")}.`);
+		return toast(`Nova has no page called "${page}". Try nova://${Object.keys(PAGES).filter((name) => !PAGES[name].fromSite).join(", nova://")}.`);
 	}
 	const url = toUrl(input);
 	if (!url || !tab) return;
@@ -494,6 +499,7 @@ function syncAddress(tab) {
 		if (tab === activeTab) {
 			if (document.activeElement !== $("bar-input")) $("bar-input").value = tab.address; // not while they're typing
 			renderStar();
+			renderSiteButton();
 		}
 		renderTabs();
 	} catch {
@@ -533,9 +539,19 @@ async function startApp() {
 		$("access-code").focus();
 		return;
 	}
+	try {
+		if (!(await useAccount(signedInAs))) return; // reloading with this person's data
+	} catch (error) {
+		console.error(error);
+		$("access").hidden = false;
+		$("access-error").textContent = "Someone else used Nova here, and their data couldn't be put away. Check your connection and reload the page.";
+		return;
+	}
 	$("bar").hidden = false;
 	renderBookmarks();
+	renderProfile();
 	showVersion();
+	checkIn();
 	const known = showDataLeft(); // also says what kind of key this is
 	$("home").hidden = false;
 	$("home-input").focus();

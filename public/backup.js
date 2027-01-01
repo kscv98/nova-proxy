@@ -24,8 +24,8 @@ const newestFirst = (most) => (mine, theirs, same) => {
 const BACKUP_KINDS = {
 	"nova:bookmarks": {
 		name: (list) => count(list.length, "bookmark"),
-		clean: (list) => listOf(list).filter((item) => shortWebAddress(item?.url)).slice(0, MAX_BOOKMARKS).map(({ url, title, icon }) => ({
-			url, title: textOf(title, 100), ...(typeof icon === "string" && icon.length < 40000 && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(icon) && { icon }),
+		clean: (list) => listOf(list).filter((item) => shortWebAddress(item?.url)).slice(0, MAX_BOOKMARKS).map(({ url, title, icon, folder }) => ({
+			url, title: textOf(title, 100), ...(textOf(folder, 30).trim() && { folder: textOf(folder, 30).trim() }), ...(typeof icon === "string" && icon.length < 40000 && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(icon) && { icon }),
 		})),
 		merge: (mine, theirs) => [...mine, ...theirs.filter(({ url }) => !mine.some((item) => item.url === url))].slice(0, MAX_BOOKMARKS),
 	},
@@ -62,6 +62,7 @@ const BACKUP_KINDS = {
 		},
 	},
 	"nova:theme": { name: ({ image }) => image ? "colors and a background picture" : "colors", clean: (theme) => readTheme(theme) },
+	"nova:profile": { name: () => "username and profile icon", clean: (profile) => readProfile(profile) },
 	"nova:settings": { name: () => "settings and shortcuts", clean: (settings) => readSettings(settings) },
 };
 const count = (n, thing) => `${n} ${thing}${n === 1 ? "" : "s"}`;

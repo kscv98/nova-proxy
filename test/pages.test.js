@@ -16,7 +16,7 @@ test("every shortcut is used once and every menu item exists", () => {
 
 test("everything the pages look up exists in index.html", () => {
 	const html = read("index.html");
-	for (const file of ["bookmarks.js", "suggest.js", "sound.js", "backup.js", "wisp.js", "tour.js", "pages.js", "history.js", "shortcuts.js", "menu.js", "reader.js", "devtools.js"]) {
+	for (const file of ["bookmarks.js", "suggest.js", "sound.js", "backup.js", "wisp.js", "page-menu.js", "devices.js", "profile.js", "tour.js", "pages.js", "history.js", "shortcuts.js", "menu.js", "reader.js", "devtools.js"]) {
 		for (const [, id] of read(file).matchAll(/\$\("([\w-]+)"\)/g)) assert.match(html, new RegExp(`id="${id}"`), `${file}: ${id}`);
 	}
 });

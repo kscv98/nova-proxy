@@ -77,13 +77,14 @@
 		<button class="icon" id="fwd-btn" title="Forward" aria-label="Forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
 		<button class="icon" id="reload-btn" title="Reload" aria-label="Reload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5"/></svg></button>
 		<form id="bar-form" class="bar-form">
+			<button type="button" class="icon site-btn" id="site-btn" aria-haspopup="menu" hidden></button>
 			<input id="bar-input" type="text" placeholder="Search or enter a URL" autocomplete="off" spellcheck="false" />
 		</form>
 		<button class="icon star" id="star-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9L3.500 9.700l5.900-.800z"/></svg></button>
 		<button class="icon media-btn" id="media-btn" aria-label="Playing now" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v12M9 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM19 16a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z"/></svg></button>
-		<span id="data-left" class="data-left" hidden></span>
+		<button type="button" id="data-left" class="data-left" aria-haspopup="menu" hidden></button>
 		<button class="games-btn" data-games>Games</button>
-		<button class="sign-out" data-sign-out>Log out</button>
+		<button class="profile-btn" id="profile-btn" aria-label="Your profile" aria-haspopup="dialog"><span id="profile-icon" class="avatar"></span></button>
 		<button class="icon" id="menu-btn" aria-label="Menu" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5h.01M12 12h.01M12 19h.01"/></svg></button>
 	</header>
 
@@ -97,6 +98,7 @@
 	<nav id="marks" class="marks" aria-label="Bookmarks bar" hidden>
 		<div id="marks-list" class="marks-list"></div>
 		<button type="button" id="marks-more" title="More bookmarks" aria-label="More bookmarks" aria-haspopup="menu" hidden>»</button>
+		<button type="button" id="marks-all" class="marks-all" title="All Bookmarks" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5h6l2 2h10v12H3z"/></svg><span>All Bookmarks</span></button>
 	</nav>
 	<div id="suggest" class="suggest" role="listbox" aria-label="Suggestions" hidden></div>
 
@@ -112,6 +114,7 @@
 		<div id="bookmarks" class="bookmarks" aria-label="Bookmarks"></div>
 		<div class="home-actions">
 			<button class="btn ghost" data-games>Games</button>
+			<button class="btn ghost" id="ai-btn" hidden>Nova AI</button>
 			<button class="btn ghost" id="customize-btn" hidden>Customize</button>
 		</div>
 		<p id="membership" class="membership" hidden></p>
@@ -153,6 +156,29 @@
 				<h2>Open sites</h2>
 				<table class="facts"><thead><tr><th>Tab</th><th>Loaded in</th><th>Files</th><th>Size</th></tr></thead><tbody id="load-rows"></tbody></table>
 			</div>
+		</div>
+	</section>
+
+	<section id="page-ai" class="page" aria-labelledby="ai-title" hidden>
+		<div class="page-in ai">
+			<header class="page-head"><h1 id="ai-title">Nova AI</h1><button type="button" class="btn ghost" id="ai-new" hidden>New chat</button></header>
+			<p id="ai-closed" class="hint" hidden></p>
+			<div id="ai-start" class="ai-start" hidden>
+				<p>Ask me anything.</p>
+				<button type="button" class="btn ghost">Explain how black holes form</button>
+				<button type="button" class="btn ghost">Help me come up with a story</button>
+				<button type="button" class="btn ghost">Quiz me on world capitals</button>
+			</div>
+			<div id="ai-messages" class="ai-messages" role="log" aria-label="Chat" hidden></div>
+			<form id="ai-form" class="ai-form" hidden>
+				<p id="ai-problem" class="ai-problem" role="alert" hidden><span id="ai-problem-text"></span> <button type="button" id="ai-again" class="btn ghost">Try again</button></p>
+				<div class="ai-box">
+					<textarea id="ai-input" rows="1" placeholder="Message Nova AI" aria-label="Message Nova AI"></textarea>
+					<button class="btn primary" id="ai-send">Send</button>
+					<button type="button" class="btn ghost" id="ai-stop" hidden>Stop</button>
+				</div>
+				<p class="hint">Answers can be wrong. Chats go to OpenAI, so leave out passwords and private things. <span id="ai-left"></span></p>
+			</form>
 		</div>
 	</section>
 
@@ -213,8 +239,9 @@
 					<label class="check"><input type="checkbox" name="downloads" /> List of downloads</label>
 					<label class="check"><input type="checkbox" name="bookmarks" /> Bookmarks</label>
 					<label class="check"><input type="checkbox" name="tabs" /> Pinned tabs and groups</label>
-					<label class="check"><input type="checkbox" name="look" /> Colors and picture</label>
+					<label class="check"><input type="checkbox" name="look" /> Colors, picture and profile</label>
 					<label class="check"><input type="checkbox" name="settings" /> Settings and shortcuts</label>
+					<label class="check"><input type="checkbox" name="ai" /> Nova AI chat</label>
 					<label class="check"><input type="checkbox" name="sites" /> Site logins and data (logs you out of sites)</label>
 				</div>
 				<p id="data-message" class="settings-message" role="alert"></p>
@@ -240,6 +267,14 @@
 				<button type="button" class="btn ghost" id="reader-close">Close</button>
 			</header>
 			<article id="reader-article"></article>
+		</div>
+	</section>
+
+	<section id="page-source" class="page" aria-label="Page source" hidden>
+		<div class="page-in source">
+			<h1 id="source-title"></h1>
+			<p id="source-note" class="hint" role="status"></p>
+			<div id="source-text" class="source-text" translate="no"></div>
 		</div>
 	</section>
 
@@ -271,11 +306,58 @@
 	<div id="menu" class="menu" role="menu" hidden></div>
 	<p id="toast" class="toast" role="status" hidden></p>
 
+	<dialog id="profile-dialog" class="dialog profile" aria-label="Your profile">
+		<header class="profile-head">
+			<span id="profile-picture" class="avatar"></span>
+			<h2 id="profile-shown"></h2>
+			<span id="profile-type" class="profile-type"></span>
+		</header>
+		<dl id="profile-facts" class="profile-facts"></dl>
+		<form id="profile-form">
+			<label class="field">Username <input id="profile-name" type="text" maxlength="24" autocomplete="off" spellcheck="false" /></label>
+		</form>
+		<h3>Color</h3>
+		<div id="profile-colors" class="profile-colors"></div>
+		<h3>Icon</h3>
+		<div id="profile-emoji" class="profile-emoji"></div>
+		<div class="row">
+			<label class="btn ghost file-btn">Use a picture<input id="profile-image" type="file" accept="image/*" /></label>
+			<button type="button" class="btn ghost" id="profile-no-image" hidden>Remove picture</button>
+		</div>
+		<p class="hint">Your username and look are saved on this computer only.</p>
+		<div class="dialog-actions"><button type="button" class="btn ghost" id="profile-settings">Settings</button><button type="button" class="btn ghost sign-out" id="profile-out">Log out</button><button type="button" class="btn primary" data-close autofocus>Done</button></div>
+	</dialog>
+
+	<dialog id="qr-dialog" class="dialog qr" aria-labelledby="qr-title">
+		<h2 id="qr-title">Scan to open this page</h2>
+		<canvas id="qr-code" role="img" aria-label="QR code with this page's address"></canvas>
+		<p id="qr-address" class="hint"></p>
+		<p class="hint">It opens the site itself, not through Nova.</p>
+		<div class="dialog-actions"><button type="button" class="btn ghost" id="qr-save">Download</button><button type="button" class="btn primary" data-close>Done</button></div>
+	</dialog>
+
+	<aside id="arrived" class="arrived" role="status" hidden>
+		<p id="arrived-from" class="hint"></p>
+		<b id="arrived-title"></b>
+		<p id="arrived-host" class="hint"></p>
+		<div class="row"><button type="button" class="btn ghost" id="arrived-close">Dismiss</button><button type="button" class="btn primary" id="arrived-open">Open</button></div>
+	</aside>
+
+	<dialog id="shortcut-dialog" class="dialog" aria-labelledby="shortcut-title">
+		<form id="shortcut-form">
+			<h2 id="shortcut-title">Add shortcut</h2>
+			<label class="field">Name <input id="shortcut-name" type="text" maxlength="100" placeholder="YouTube" autocomplete="off" /></label>
+			<label class="field">Address <input id="shortcut-url" type="text" inputmode="url" maxlength="2000" placeholder="youtube.com" autocomplete="off" autocapitalize="off" spellcheck="false" required /></label>
+			<p id="shortcut-error" class="settings-message" role="alert"></p>
+			<div class="dialog-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">Save</button></div>
+		</form>
+	</dialog>
+
 	<dialog id="sign-out-dialog" class="dialog">
 		<form id="sign-out-form">
 			<h2>Log out of Nova?</h2>
-			<p>This closes your tabs and logs you out of sites you opened through Nova.</p>
-			<label class="check"><input type="checkbox" id="sign-out-forget" /> Also delete my history, bookmarks, saved tabs and settings from this computer. Choose this if other people use it.</label>
+			<p>This closes your tabs and logs you out of sites you opened through Nova. Your bookmarks, history and settings are locked away until you log in here again.</p>
+			<label class="check"><input type="checkbox" id="sign-out-forget" /> Delete them from this computer instead</label>
 			<div class="dialog-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">Log out</button></div>
 		</form>
 	</dialog>
@@ -370,17 +452,26 @@
 	<script src="/epoxy/index.js" defer></script>
 	<script src="/reconnect.js" defer></script>
 	<script src="/version-notes.js" defer></script>
+	<script src="/colors.js" defer></script>
 	<script src="/ui.js" defer></script>
+	<script src="/account.js" defer></script>
 	<script src="/bookmarks.js" defer></script>
 	<script src="/history.js" defer></script>
+	<script src="/devices.js" defer></script>
+	<script src="/qr.js" defer></script>
 	<script src="/tabs.js" defer></script>
+	<script src="/page-menu.js" defer></script>
+	<script src="/site-info.js" defer></script>
 	<script src="/sound.js" defer></script>
 	<script src="/pages.js" defer></script>
+	<script src="/ai.js" defer></script>
 	<script src="/shortcuts.js" defer></script>
 	<script src="/menu.js" defer></script>
 	<script src="/suggest.js" defer></script>
 	<script src="/wisp.js" defer></script>
+	<script src="/profile.js" defer></script>
 	<script src="/backup.js" defer></script>
+	<script src="/data-panel.js" defer></script>
 	<script src="/tour.js" defer></script>
 	<script src="/reader.js" defer></script>
 	<script src="/devtools.js" defer></script>
